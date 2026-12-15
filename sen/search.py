@@ -240,9 +240,8 @@ def is_music_request(prompt: str) -> bool:
 
     "play wait and bleed by slipknot" names no keyword the media-link path used
     to look for, so without this it reached the model with no search at all and
-    the model improvised a video id from memory. Bot commands are excluded so
-    /play (Minesweeper) never becomes a music request, and bare "play" needs an
-    artist so "play minesweeper" stays a game command.
+    the model improvised a video id from memory. Bot commands are excluded,
+    and bare "play" needs an artist named.
     """
     t = (prompt or "").strip()
     if not t or t.startswith("/"):
