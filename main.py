@@ -46,23 +46,14 @@ async def configure_commands() -> None:
     group = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
-        BotCommand(command="play", description="Play the Minesweeper web game"),
-        BotCommand(command="scores", description="Show Minesweeper high scores"),
-        BotCommand(command="mines", description="Play Minesweeper in chat using Python"),
     ]
     private = [
         BotCommand(command="memories", description="Manage your instructed memories"),
         BotCommand(command="del", description="Delete a bot message"),
-        BotCommand(command="play", description="Play the Minesweeper web game"),
-        BotCommand(command="scores", description="Show Minesweeper high scores"),
-        BotCommand(command="mines", description="Play Minesweeper in chat using Python"),
     ]
     admin = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
-        BotCommand(command="play", description="Play the Minesweeper web game"),
-        BotCommand(command="scores", description="Show Minesweeper high scores"),
-        BotCommand(command="mines", description="Play Minesweeper in chat using Python"),
     ]
     try:
         await bot.set_my_commands(admin, scope=BotCommandScopeAllChatAdministrators())
@@ -165,47 +156,9 @@ async def main() -> None:
         await bot.session.close()
         await redis_client.aclose()
 
-    _cors = {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
-    }
-
-    async def handle_score_options(request: web.Request) -> web.Response:
-        return web.Response(headers=_cors)
-
-    async def handle_score(request: web.Request) -> web.Response:
-        """Accept a finished-game score from the web game and record it."""
-        import hashlib
-        import hmac as hmac_mod
-
-        try:
-            data = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "bad json"}, status=400, headers=_cors)
-        try:
-            uid, cid, mid, score = int(data["uid"]), int(data["chat"]), int(data["mid"]), int(data["score"])
-            sig = str(data["sig"])
-        except Exception:
-            return web.json_response({"ok": False, "error": "bad fields"}, status=400, headers=_cors)
-        if not (0 <= score <= 10000):
-            return web.json_response({"ok": False, "error": "score out of range"}, status=400, headers=_cors)
-        expect = hmac_mod.new(API_TOKEN.encode(), f"{uid}:{cid}:{mid}".encode(), hashlib.sha256).hexdigest()
-        if not hmac_mod.compare_digest(expect, sig):
-            return web.json_response({"ok": False, "error": "bad signature"}, status=403, headers=_cors)
-        try:
-            await bot.set_game_score(user_id=uid, score=score, chat_id=cid, message_id=mid)
-        except Exception as e:
-            print(f"[SCORE] set failed: {type(e).__name__}: {e}")
-            return web.json_response({"ok": False, "error": "telegram rejected"}, status=502, headers=_cors)
-        print(f"[SCORE] recorded {score} for {uid} in {cid}:{mid}")
-        return web.json_response({"ok": True}, headers=_cors)
-
     app = web.Application()
     app.router.add_get("/", health_check)
     app.router.add_get("/health", health_check)
-    app.router.add_route("OPTIONS", "/score", handle_score_options)
-    app.router.add_post("/score", handle_score)
 
     SimpleRequestHandler(dispatcher=dp, bot=bot).register(app, path="/webhook")
     setup_application(app, dp, bot=bot)
