@@ -101,8 +101,15 @@ def _strip_code_spans(text: str, entities=None) -> str:
                 for i in range(start, end):
                     chars[i] = " "
                 text = "".join(chars)
-    text = re.sub(r"```[\s\S]*?```", lambda m: " " * len(m.group()), text)
-    text = re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group()), text)
+    # Strip fenced, double-backtick, and single-backtick code spans. Repeat
+    # so nested/adjacent spans (e.g. ``@bot``) cannot leak a mention.
+    for _ in range(4):
+        stripped = re.sub(r"```[\s\S]*?```", lambda m: " " * len(m.group()), text)
+        stripped = re.sub(r"``[\s\S]*?``", lambda m: " " * len(m.group()), stripped)
+        stripped = re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group()), stripped)
+        if stripped == text:
+            break
+        text = stripped
     return text
 
 
@@ -1238,7 +1245,14 @@ def register_handlers(router: Router, bot: Bot) -> None:
         text_no_html = re.sub(r"<[^>]+>", "", text)
         is_private = message.chat.type == "private"
         bot_username = f"@{_cfg.BOT_INFO.username}" if _cfg.BOT_INFO and _cfg.BOT_INFO.username else ""
-        lower = text_no_html.lower()
+        # A mention inside mono/code formatting (entity or backticks, in text
+        # or a photo caption) must not count as tagging the bot.
+        _tag_entities = (
+            getattr(message, "entities", None)
+            if message.text is not None
+            else getattr(message, "caption_entities", None)
+        )
+        lower = _strip_code_spans(text_no_html, _tag_entities).lower()
         tagged = bool(bot_username) and bot_username.lower() in lower
         tagged = tagged or "@gemini" in lower
         reply_to_bot = bool(
