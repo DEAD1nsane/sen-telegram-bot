@@ -136,9 +136,13 @@ async def main() -> None:
     from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
     webhook_url = os.environ.get("WEBHOOK_URL", "https://sen-telegram-bot-production.up.railway.app/webhook")
+    webhook_secret = os.environ.get("WEBHOOK_SECRET", "")
+    if not webhook_secret:
+        raise RuntimeError("WEBHOOK_SECRET is not set; refusing to run an unauthenticated webhook")
     try:
         await bot.set_webhook(
             url=webhook_url,
+            secret_token=webhook_secret,
             drop_pending_updates=True,
             allowed_updates=[
                 "message",
@@ -160,7 +164,7 @@ async def main() -> None:
     app.router.add_get("/", health_check)
     app.router.add_get("/health", health_check)
 
-    SimpleRequestHandler(dispatcher=dp, bot=bot).register(app, path="/webhook")
+    SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=webhook_secret).register(app, path="/webhook")
     setup_application(app, dp, bot=bot)
     app.on_cleanup.append(on_shutdown)
     runner = web.AppRunner(app)
