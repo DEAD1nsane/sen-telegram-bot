@@ -1787,13 +1787,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 instructions += (
-                    "\nWeather answers: ALWAYS include at least one LaTeX equation wrapped in $$...$$ "
-                    "showing the key value or calculation behind the answer — for example a temperature "
-                    "conversion $$T_F = \\frac{9}{5}T_C + 32$$, wind chill, dew point, or heat index — "
-                    "with the reported numbers substituted in. Use only values from the search/context "
-                    "results; never invent data to fill the equation. If nothing in the answer is "
-                    "convertible or calculable, give the defining relation for a quantity you do report "
-                    "rather than skipping the equation."
+                    "\nWeather answers: plain text only — no LaTeX, no $$...$$, no math notation. "
+                    "Write temperatures plainly (for example 41°F or 5°C) and do not show conversion "
+                    "calculations unless the user explicitly asks for them."
                 )
 
             from google.genai import types
