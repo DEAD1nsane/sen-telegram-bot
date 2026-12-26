@@ -1588,6 +1588,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
             ):
                 use_search = False
             news = bool(re.search(r"\b(?:news|headlines|latest|today|breaking|recent)\b", prompt, re.I))
+            if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
+                # Live conditions live on forecast pages, not news wires:
+                # searching the news category for "today's weather" misses them.
+                news = False
             search_query = normalize_search_query(prompt)
             if is_music_request(prompt):
                 search_query = music_search_query(prompt)

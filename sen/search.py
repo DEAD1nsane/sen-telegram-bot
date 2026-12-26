@@ -149,6 +149,12 @@ _EXPLICIT_SEARCH_MARKERS = (
     "sources",
     "song",
     "songs",
+    # Live conditions change hourly and the model has no feed for them:
+    # "today's weather in Minneapolis" carries no question word, so without
+    # these it answered that it had no live info instead of searching.
+    "weather",
+    "forecast",
+    "temperature",
     "youtube",
     "youtu.be",
     "video",
