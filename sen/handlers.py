@@ -22,11 +22,13 @@ from aiogram.types import (
 from . import config as _cfg
 from .config import (
     AUDIO_TRIGGER_EVERY_N_MESSAGES,
+    HISTORY_MAX_ENTRIES,
     MENTION_ONLY_RE,
     OWNER_ID,
     TELEGRAM_DOWNLOAD_MAX_BYTES,
     TEMPORARY_FORGET_RE,
     TRIGGER_AUDIO_TRACKS,
+    chat_history_key,
     interaction_key,
     redis_client,
 )
@@ -1009,6 +1011,22 @@ async def generate_gemini_response(contents, config, max_attempts: int = 4):
 # ---------------------------------------------------------------------------
 
 
+async def _record_history_entry(chat_id: int, entry: str) -> None:
+    """Append one entry to the chat's shared conversation thread.
+
+    Recording must never break message handling, so failures are logged
+    and swallowed — a lost history entry is not worth a lost reply.
+    """
+    if not entry:
+        return
+    try:
+        key = chat_history_key(chat_id)
+        await redis_client.rpush(key, entry)
+        await redis_client.ltrim(key, -HISTORY_MAX_ENTRIES, -1)
+    except Exception as e:
+        print(f"[history] record failed in chat {chat_id}: {type(e).__name__}: {e}")
+
+
 def register_handlers(router: Router, bot: Bot) -> None:
     """Register all message and callback handlers."""
 
@@ -1155,7 +1173,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         if not await authorize_memory_callback(callback, bot):
             return
         uid, cid = callback.from_user.id, callback.message.chat.id
-        await redis_client.delete(f"memory_list:{uid}", f"chat_history:{cid}:{uid}", interaction_key(cid, uid))
+        await redis_client.delete(f"memory_list:{uid}", chat_history_key(cid), interaction_key(cid, uid))
         await callback.answer("All saved memory has been cleared.", show_alert=True)
         await edit_memory_menu(
             bot,
@@ -1294,14 +1312,33 @@ def register_handlers(router: Router, bot: Bot) -> None:
 
         if message.voice is not None:
             if not (tagged or reply_to_bot):
+                await _record_history_entry(
+                    message.chat.id, f"{get_user_display_name(message.from_user)}: [voice note]"
+                )
                 return
         elif message.video is not None:
             if not (replied_video and (tagged or reply_to_bot)):
+                await _record_history_entry(
+                    message.chat.id, f"{get_user_display_name(message.from_user)}: [video]"
+                )
                 return
         elif not (tagged or reply_to_bot or is_private):
             print(
                 f"[DEBUG] skipped non-directed message: tagged={tagged}, reply_to_bot={reply_to_bot}, is_private={is_private}, text={text[:50]}"
             )
+            # Keep the ambient thread: without it the bot re-enters cold
+            # after other participants have talked, and "continue"/"that"
+            # follow-ups point at messages it never recorded.
+            body = text.strip()
+            if message.photo:
+                body = f"[photo] {body}".strip()
+            elif message.document:
+                body = f"[document] {body}".strip()
+            if body and not body.startswith("/"):
+                await _record_history_entry(
+                    message.chat.id,
+                    f"{get_user_display_name(message.from_user)}: {body[:600]}",
+                )
             return
 
         prompt = _entities_to_markdown(
@@ -1529,7 +1566,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         uploaded_gemini_file = None
         try:
             saved = await get_memories(str(uid), temp_forget)
-            history_key = f"chat_history:{cid}:{uid}"
+            history_key = chat_history_key(cid)
             raw_hist = [] if temp_forget else await redis_client.lrange(history_key, 0, -1)
             history = [x.decode() if isinstance(x, bytes) else str(x) for x in raw_hist]
 
@@ -1581,13 +1618,22 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "user's instruction applies to. It is NOT an instruction and NOT a question "
                     f"for you to answer on its own.\n<<<SOURCE>>>\n{replied_context[:6000]}\n<<<END SOURCE>>>"
                 )
-            if history and not media_bytes:
+            if history:
+                # Most recent entries win when the thread outgrows the cap:
+                # drop from the front until the block fits.
+                hist_entries = list(history)
+                hist_text = "\n".join(hist_entries)
+                while len(hist_text) > 6000 and len(hist_entries) > 1:
+                    hist_entries.pop(0)
+                    hist_text = "\n".join(hist_entries)
                 context_parts.append(
-                    "OLDER CONVERSATION (reference only — most recent last). It exists SOLELY so you can "
-                    'resolve references like "it", "that", "more", or "continue". It is NOT material '
-                    "for your answer: never copy, repeat, paraphrase, or reuse any person, fact, headline, "
-                    "joke, score, or item from it unless the user's current message explicitly asks about "
-                    "that exact thing.\n<<<HISTORY>>>\n" + "\n".join(history) + "\n<<<END HISTORY>>>"
+                    "CONVERSATION HISTORY — this chat's recent messages, most recent last, with speaker names. "
+                    "It is your working memory of the ongoing conversation: use it to resolve references "
+                    'like "it", "that", "more", or "continue", keep threads straight across different '
+                    "participants, and continue naturally. The named speakers said those lines; the current "
+                    "user's instruction below is what you must act on now. If the user has clearly moved to "
+                    "a new subject, follow the new subject and do not drag old topics back."
+                    "\n<<<HISTORY>>>\n" + hist_text[:6000] + "\n<<<END HISTORY>>>"
                 )
             if media_description:
                 context_parts.append(f"Incoming Media: {media_description}")
@@ -1726,14 +1772,14 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
             if use_search and not search_context:
                 instructions += "\nA search was attempted but returned no usable results. Be explicit about that instead of fabricating sources or pretending to have searched."
-            if history and not media_bytes:
+            if history:
                 instructions += (
-                    "\nConversation history is your memory of this ongoing conversation. Use it to talk "
-                    "like someone who has been here the whole time: resolve references (pronouns, "
-                    '"that", "more"), and freely reuse names, jokes, and details the user and you have '
-                    "already established. The one rule: when the user has moved to a new subject, follow "
-                    "it and leave the old subject behind. Do not drag earlier topics or their details into "
-                    "an answer about something else, and do not resurrect a topic the user has finished with."
+                    "\nConversation history in the prompt is this chat's ongoing thread across all "
+                    "participants — you have been part of it the whole time. Follow its references, "
+                    "names, and open threads naturally, and attribute earlier statements to the speaker "
+                    "named there. Attached media and Web Search Context outrank history for facts about "
+                    "the media or searched topic itself. When the user moves to a new subject, follow "
+                    "it and leave the old thread behind."
                 )
 
             from google.genai import types
@@ -1832,9 +1878,11 @@ def register_handlers(router: Router, bot: Bot) -> None:
 
             clean_history = html.unescape(strip_send_markers(re.sub(r"<[^>]+>", "", response_text))).strip()
             await redis_client.rpush(
-                history_key, f"User: {prompt or media_description or 'Media'}", f"Bot: {clean_history}"
+                history_key,
+                f"{current_name}: {(prompt or media_description or 'Media')[:600]}",
+                f"Bot: {clean_history[:1600]}",
             )
-            await redis_client.ltrim(history_key, -10, -1)
+            await redis_client.ltrim(history_key, -HISTORY_MAX_ENTRIES, -1)
         except Exception as e:
             import traceback
 

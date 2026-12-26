@@ -560,6 +560,17 @@ async def _process_batch(
         if index < total:
             await asyncio.sleep(ANALYSIS_GAP_SECONDS)
 
+    # Batch turns bypass the conversation handler's history; record the
+    # summary in the chat's shared thread so follow-ups ("what did you
+    # see?", "detail the second one") have something to refer to.
+    try:
+        key = _cfg.chat_history_key(chat_id)
+        joined = "; ".join(f"{label}: {summary}" for label, summary in entries)
+        await _cfg.redis_client.rpush(key, f"Bot: [summarized {total} {kind}(s)] {joined}"[:2000])
+        await _cfg.redis_client.ltrim(key, -_cfg.HISTORY_MAX_ENTRIES, -1)
+    except Exception as e:
+        print(f"[batch] history record failed in chat {chat_id}: {type(e).__name__}: {e}")
+
     # ---- Rich delivery: the status message becomes the whole summary ----
     if status_id is not None and status_rich:
         groups = _format_rich_summary(entries, kind)

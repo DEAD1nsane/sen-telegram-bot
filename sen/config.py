@@ -113,6 +113,15 @@ AUDIO_METADATA: dict[str, tuple[str | None, str | None]] = {
 # ---------------------------------------------------------------------------
 
 
+# Shared per-chat conversation thread: entries for every participant plus
+# the bot, oldest first. Bounded so a busy group cannot grow it without limit.
+HISTORY_MAX_ENTRIES = 60
+
+
+def chat_history_key(chat_id: int) -> str:
+    return f"chat_history:{chat_id}"
+
+
 def interaction_key(chat_id: int, user_id: int) -> str:
     return f"memory_interaction:{chat_id}:{user_id}"
 
