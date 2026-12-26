@@ -1227,7 +1227,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
     async def handle_community_removed(message: Message):
         print(f"Community dropping context safely absorbed: {message.chat.id}")
 
-    @router.message(F.text | F.caption | F.voice | F.photo | F.video | F.document)
+    @router.message(F.text | F.caption | F.voice | F.photo | F.video | F.video_note | F.document)
     async def handle_conversation(message: Message):
         if message.audio is not None:
             return
@@ -1285,7 +1285,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
         replied_video_media = replied_media_list[0] if replied_media_list else None
         replied_video = bool(replied_video_media)
         replied_document = get_replied_document(message)
-        has_media_input = bool(message.photo or message.voice or message.document or replied_video or replied_document)
+        has_media_input = bool(
+            message.photo or message.voice or message.video or message.video_note or message.document or replied_video or replied_document
+        )
 
         # Keyword audio: fires after keyword is said 5 times in a chat
         if text_no_html and not text_no_html.startswith("/"):
@@ -1317,9 +1319,15 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
                 return
         elif message.video is not None:
-            if not (replied_video and (tagged or reply_to_bot)):
+            if not (tagged or reply_to_bot or is_private):
                 await _record_history_entry(
                     message.chat.id, f"{get_user_display_name(message.from_user)}: [video]"
+                )
+                return
+        elif message.video_note is not None:
+            if not (tagged or reply_to_bot or is_private):
+                await _record_history_entry(
+                    message.chat.id, f"{get_user_display_name(message.from_user)}: [video note]"
                 )
                 return
         elif not (tagged or reply_to_bot or is_private):
@@ -1440,6 +1448,26 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     media_parts_data = [(data, mime) for data, mime, _label in album]
                     media_bytes, media_mime = album[0][0], album[0][1]
                     media_description = f"Photo album ({len(album)} photos)"
+        elif message.video or message.video_note:
+            direct_video = message.video or message.video_note
+            video_size = getattr(direct_video, "file_size", None) or 0
+            if video_size > TELEGRAM_DOWNLOAD_MAX_BYTES:
+                await message.answer(
+                    "That video is over Telegram's 20 MB bot download limit, so I can't inspect it.",
+                    reply_to_message_id=None if is_private else mid,
+                )
+                return
+            data = await download_telegram_media(bot, direct_video.file_id)
+            if not data:
+                await message.answer(
+                    "I couldn't download that video to inspect it. Try sending the video again.",
+                    reply_to_message_id=None if is_private else mid,
+                )
+                return
+            media_bytes = data
+            media_mime = getattr(direct_video, "mime_type", None) or "video/mp4"
+            media_description = "Video note" if message.video_note else "Video"
+            print(f"Direct video downloaded: size={len(media_bytes)} mime={media_mime}")
         elif message.document:
             if not is_readable_document(message.document):
                 # Unreadable file: still answer any caption, otherwise say what I can read.
