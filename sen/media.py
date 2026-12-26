@@ -98,6 +98,12 @@ def _media_tuple(media: Any, mime: str, description: str) -> tuple | None:
     """Extract (file_id, mime, size, description) from a media object."""
     if media is None:
         return None
+    if isinstance(media, dict):
+        # Raw dumps carry media as plain dicts, not PhotoSize/Video objects.
+        file_id = media.get("file_id")
+        if file_id:
+            return (file_id, media.get("mime_type") or mime, media.get("file_size"), description)
+        return None
     file_id = getattr(media, "file_id", None)
     if file_id:
         return (
@@ -109,48 +115,59 @@ def _media_tuple(media: Any, mime: str, description: str) -> tuple | None:
     return None
 
 
-def _walk_rich_media(obj: Any, seen: set[int] | None = None) -> tuple | None:
-    """Recursively find file-backed media in a RichMessage tree."""
-    if obj is None:
-        return None
-    if seen is None:
+def _collect_rich_media(
+    obj: Any,
+    seen: set[int] | None = None,
+    out: list[tuple] | None = None,
+    seen_files: set[str] | None = None,
+) -> list[tuple]:
+    """Recursively collect every file-backed media item in a RichMessage tree.
+
+    A rich ("advanced editor") post can carry several photo blocks in one
+    message; each block contributes its largest rendition. Items are deduped
+    by file_id — the same photo reachable via a block attribute and via a
+    generic attribute/dump must only be collected once.
+    """
+    if out is None:
+        out = []
         seen = set()
+        seen_files = set()
+    assert seen is not None and seen_files is not None
+    if obj is None:
+        return out
     oid = id(obj)
     if oid in seen:
-        return None
+        return out
     seen.add(oid)
+
+    def _add(found: tuple | None) -> None:
+        if found and found[0] not in seen_files:
+            seen_files.add(found[0])
+            out.append(found)
+
     block_type = str(getattr(obj, "type", "") or "").lower()
+    if isinstance(obj, dict):
+        block_type = str(obj.get("type", "") or "").lower()
     if block_type == "video":
-        found = _media_tuple(getattr(obj, "video", None), "video/mp4", "Advanced editor video")
-        if found:
-            return found
+        _add(_media_tuple(getattr(obj, "video", obj.get("video") if isinstance(obj, dict) else None), "video/mp4", "Advanced editor video"))
     elif block_type == "animation":
-        found = _media_tuple(getattr(obj, "animation", None), "video/mp4", "Advanced editor animation")
-        if found:
-            return found
+        _add(_media_tuple(getattr(obj, "animation", obj.get("animation") if isinstance(obj, dict) else None), "video/mp4", "Advanced editor animation"))
     elif block_type == "photo":
-        photos = getattr(obj, "photo", None)
+        photos = getattr(obj, "photo", obj.get("photo") if isinstance(obj, dict) else None)
         if isinstance(photos, (list, tuple)):
             for photo in reversed(photos):
                 found = _media_tuple(photo, "image/jpeg", "Advanced editor photo")
                 if found:
-                    return found
+                    _add(found)
+                    break
         else:
-            found = _media_tuple(photos, "image/jpeg", "Advanced editor photo")
-            if found:
-                return found
+            _add(_media_tuple(photos, "image/jpeg", "Advanced editor photo"))
     elif block_type == "document":
-        found = _media_tuple(getattr(obj, "document", None), "application/octet-stream", "Advanced editor document")
-        if found:
-            return found
+        _add(_media_tuple(getattr(obj, "document", obj.get("document") if isinstance(obj, dict) else None), "application/octet-stream", "Advanced editor document"))
     elif block_type == "audio":
-        found = _media_tuple(getattr(obj, "audio", None), "audio/mpeg", "Advanced editor audio")
-        if found:
-            return found
+        _add(_media_tuple(getattr(obj, "audio", obj.get("audio") if isinstance(obj, dict) else None), "audio/mpeg", "Advanced editor audio"))
     elif block_type == "voice_note":
-        found = _media_tuple(getattr(obj, "voice_note", None), "audio/ogg", "Advanced editor voice note")
-        if found:
-            return found
+        _add(_media_tuple(getattr(obj, "voice_note", obj.get("voice_note") if isinstance(obj, dict) else None), "audio/ogg", "Advanced editor voice note"))
     for key, mime, description in (
         ("video", "video/mp4", "Advanced editor video"),
         ("animation", "video/mp4", "Advanced editor animation"),
@@ -158,40 +175,38 @@ def _walk_rich_media(obj: Any, seen: set[int] | None = None) -> tuple | None:
         ("audio", "audio/mpeg", "Advanced editor audio"),
         ("voice_note", "audio/ogg", "Advanced editor voice note"),
     ):
-        found = _media_tuple(getattr(obj, key, None), mime, description)
-        if found:
-            return found
-    photo = getattr(obj, "photo", None)
+        _add(_media_tuple(getattr(obj, key, obj.get(key) if isinstance(obj, dict) else None), mime, description))
+    photo = getattr(obj, "photo", obj.get("photo") if isinstance(obj, dict) else None)
     if isinstance(photo, (list, tuple)):
         for item in reversed(photo):
             found = _media_tuple(item, "image/jpeg", "Advanced editor photo")
             if found:
-                return found
+                _add(found)
+                break
     for key in ("blocks", "items", "children", "media", "content", "attachment", "cells", "model_extra", "api_kwargs"):
-        value = getattr(obj, key, None)
+        value = getattr(obj, key, obj.get(key) if isinstance(obj, dict) else None)
         if value is not None:
-            found = _walk_rich_media(value, seen)
-            if found:
-                return found
-    try:
-        dumped = obj.model_dump(mode="python", exclude_none=True)
-    except Exception:
-        dumped = None
-    if dumped is not None and dumped is not obj:
-        found = _walk_rich_media(dumped, seen)
-        if found:
-            return found
+            _collect_rich_media(value, seen, out, seen_files)
+    if not out:
+        try:
+            dumped = obj.model_dump(mode="python", exclude_none=True)
+        except Exception:
+            dumped = None
+        if dumped is not None and dumped is not obj:
+            _collect_rich_media(dumped, seen, out, seen_files)
     if isinstance(obj, dict):
         for value in obj.values():
-            found = _walk_rich_media(value, seen)
-            if found:
-                return found
+            _collect_rich_media(value, seen, out, seen_files)
     elif isinstance(obj, (list, tuple, set)):
         for value in obj:
-            found = _walk_rich_media(value, seen)
-            if found:
-                return found
-    return None
+            _collect_rich_media(value, seen, out, seen_files)
+    return out
+
+
+def _walk_rich_media(obj: Any, seen: set[int] | None = None) -> tuple | None:
+    """Recursively find the first file-backed media in a RichMessage tree."""
+    found = _collect_rich_media(obj, seen)
+    return found[0] if found else None
 
 
 def _find_message_by_id(obj: Any, message_id: int, seen: set[int] | None = None) -> Any | None:
@@ -750,6 +765,84 @@ def get_replied_video_media(message: Message) -> tuple | None:
                 )
                 return found
     return None
+
+
+def get_replied_media_list(message: Message) -> list[tuple]:
+    """Resolve ALL media from a replied-to message, in post order.
+
+    Rich ("advanced editor") posts carry several photo blocks inside
+    ``rich_message`` while their direct attributes stay empty, so the rich
+    tree is collected first; a plain message falls back to the single-media
+    attributes (video, video note, video document, photo, animation).
+    Returns ``[(file_id, mime, size, description), ...]``, possibly empty.
+    """
+    replied = getattr(message, "reply_to_message", None)
+    if not replied:
+        return []
+    rich = getattr(replied, "rich_message", None)
+    if rich is not None:
+        found = _collect_rich_media(rich)
+        if found:
+            print(
+                f"Advanced editor reply media found: message_id={getattr(replied, 'message_id', None)} "
+                f"count={len(found)} description={found[0][3]} mime={found[0][1]}"
+            )
+            return found
+    video = getattr(replied, "video", None)
+    if video:
+        return [(video.file_id, getattr(video, "mime_type", None) or "video/mp4", getattr(video, "file_size", None), "Replied-to video")]
+    video_note = getattr(replied, "video_note", None)
+    if video_note:
+        return [(video_note.file_id, "video/mp4", getattr(video_note, "file_size", None), "Replied-to video note")]
+    document = getattr(replied, "document", None)
+    if document:
+        mime = (getattr(document, "mime_type", None) or "").lower()
+        name = (getattr(document, "file_name", None) or "").lower()
+        if mime.startswith("video/") or name.endswith((".mp4", ".mov", ".webm", ".avi", ".mkv", ".mpeg", ".mpg", ".wmv", ".3gp")):
+            return [(document.file_id, mime or "video/mp4", getattr(document, "file_size", None), "Replied-to video file")]
+    photo = getattr(replied, "photo", None)
+    if photo:
+        try:
+            largest = photo[-1]
+        except (IndexError, TypeError):
+            largest = None
+        found = _media_tuple(largest, "image/jpeg", "Replied-to photo")
+        if found:
+            return [found]
+    animation = getattr(replied, "animation", None)
+    if animation:
+        found = _media_tuple(animation, "video/mp4", "Replied-to animation")
+        if found:
+            return [found]
+    for attr in ("model_extra", "api_kwargs"):
+        found = _collect_rich_media(getattr(replied, attr, None))
+        if found:
+            print(
+                f"Advanced editor reply media found: message_id={getattr(replied, 'message_id', None)} "
+                f"count={len(found)} description={found[0][3]} mime={found[0][1]}"
+            )
+            return found
+    try:
+        dumped = replied.model_dump(mode="python", exclude_none=True)
+        found = _collect_rich_media(dumped)
+        if found:
+            print(
+                f"Advanced editor reply media found in dump: message_id={getattr(replied, 'message_id', None)} count={len(found)}"
+            )
+            return found
+    except Exception:
+        pass
+    raw_update = _RAW_UPDATE.get()
+    if raw_update is not None:
+        raw_replied = _find_message_by_id(raw_update, getattr(replied, "message_id", None))
+        if raw_replied is not None:
+            found = _collect_rich_media(raw_replied)
+            if found:
+                print(
+                    f"Advanced editor reply media found in raw update: message_id={getattr(replied, 'message_id', None)} count={len(found)}"
+                )
+                return found
+    return []
 
 
 # ---------------------------------------------------------------------------

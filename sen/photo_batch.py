@@ -145,6 +145,101 @@ _pending_albums: dict[tuple[int, str], _PendingAlbum] = {}
 # at the bot, every remaining part must follow it into the same batch.
 _batch_albums: set[tuple[int, str]] = set()
 
+# Recent albums seen in chat, including bare ones nobody tagged. The Bot API
+# cannot fetch a chat's other messages after the fact, so when a user later
+# replies "summarize this" to one album member, the only way to reach the
+# sibling photos is to have remembered them as they arrived. Bounded by TTL
+# and album count; entries are pruned on every insert/access.
+ALBUM_CACHE_TTL_SECONDS = 3600.0
+ALBUM_CACHE_MAX_ALBUMS = 256
+_recent_album_photos: dict[tuple[int, str], dict[str, Any]] = {}
+
+
+def _prune_album_cache() -> None:
+    now = time.monotonic()
+    expired = [k for k, v in _recent_album_photos.items() if now - v["updated"] > ALBUM_CACHE_TTL_SECONDS]
+    for key in expired:
+        del _recent_album_photos[key]
+    while len(_recent_album_photos) > ALBUM_CACHE_MAX_ALBUMS:
+        oldest = min(_recent_album_photos, key=lambda k: _recent_album_photos[k]["updated"])
+        del _recent_album_photos[oldest]
+
+
+def cache_album_photo(message: Message) -> None:
+    """Remember one album member (and the album caption) for later replies."""
+    group_id = getattr(message, "media_group_id", None)
+    if not group_id or not message.photo:
+        return
+    if message.from_user and message.from_user.is_bot:
+        return
+    key = (message.chat.id, group_id)
+    entry = _recent_album_photos.get(key)
+    if entry is None:
+        entry = {"updated": 0.0, "items": [], "caption": ""}
+        _recent_album_photos[key] = entry
+    if all(item["message_id"] != message.message_id for item in entry["items"]):
+        largest = message.photo[-1]
+        entry["items"].append(
+            {
+                "message_id": message.message_id,
+                "file_id": largest.file_id,
+                "file_unique_id": getattr(largest, "file_unique_id", None),
+                "caption": message.caption or "",
+            }
+        )
+        entry["items"].sort(key=lambda item: item["message_id"])
+    if message.caption and not entry["caption"]:
+        entry["caption"] = message.caption
+    entry["updated"] = time.monotonic()
+    _prune_album_cache()
+
+
+def get_cached_album_photos(chat_id: int, group_id: str) -> list[dict[str, Any]]:
+    """Album members remembered for one media group, oldest message first."""
+    _prune_album_cache()
+    entry = _recent_album_photos.get((chat_id, group_id))
+    return list(entry["items"]) if entry else []
+
+
+def get_cached_album_caption(chat_id: int, group_id: str) -> str:
+    """The caption Telegram stamped on the album's first member, if seen."""
+    _prune_album_cache()
+    entry = _recent_album_photos.get((chat_id, group_id))
+    return entry["caption"] if entry else ""
+
+
+async def download_cached_album(
+    bot: Bot,
+    chat_id: int,
+    group_id: str,
+    *,
+    include_file_id: str | None = None,
+    include_message_id: int | None = None,
+    limit: int = 10,
+) -> list[tuple[bytes, str, str]]:
+    """Download every remembered member of an album as (bytes, mime, label).
+
+    The replied/current photo is merged in even when the cache missed it
+    (bot restarted, album predates the cache), ordered by message id.
+    """
+    items = get_cached_album_photos(chat_id, group_id)
+    if include_file_id and all(item["file_id"] != include_file_id for item in items):
+        items.append(
+            {
+                "message_id": include_message_id if include_message_id is not None else 0,
+                "file_id": include_file_id,
+                "file_unique_id": None,
+                "caption": "",
+            }
+        )
+        items.sort(key=lambda item: item["message_id"])
+    downloaded: list[tuple[bytes, str, str]] = []
+    for item in items[:limit]:
+        data = await download_telegram_media(bot, item["file_id"])
+        if data:
+            downloaded.append((data, "image/jpeg", f"Photo {len(downloaded) + 1}"))
+    return downloaded
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -543,6 +638,7 @@ async def _flush_album(bot: Bot, key: tuple[int, str]) -> None:
 
 async def _on_photo(bot: Bot, message: Message) -> None:
     """Collect a photo into its album, or handle a lone photo directly."""
+    cache_album_photo(message)
     group_id = message.media_group_id
     if not group_id:
         data = await download_telegram_media(bot, message.photo[-1].file_id)
@@ -672,6 +768,11 @@ class BatchPhotoFilter(BaseFilter):
     """
 
     async def __call__(self, message: Message) -> bool:
+        # Remember every album member even when this chat never batches or
+        # nobody tagged the bot: a later "summarize this" reply to one member
+        # expands to the whole album from this cache (see handlers).
+        if message.photo:
+            cache_album_photo(message)
         if not _cfg.PHOTO_BATCH_CHAT_IDS:
             return False
         if message.chat.id not in _cfg.PHOTO_BATCH_CHAT_IDS:

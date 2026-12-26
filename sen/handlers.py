@@ -39,7 +39,7 @@ from .media import (
     download_telegram_media,
     get_gemini_video_file,
     get_replied_document,
-    get_replied_video_media,
+    get_replied_media_list,
     is_readable_document,
     prepare_document,
     send_keyword_audio,
@@ -52,7 +52,7 @@ from .memory import (
     process_memory_text,
     send_memory_menu,
 )
-from .photo_batch import register_batch_photos
+from .photo_batch import download_cached_album, get_cached_album_caption, register_batch_photos
 from .search import (
     VIDEO_REQUEST_RE,
     artist_from_prompt,
@@ -1261,7 +1261,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
             and message.reply_to_message.from_user
             and message.reply_to_message.from_user.id == _cfg.BOT_INFO.id
         )
-        replied_video_media = get_replied_video_media(message)
+        # All media on the replied-to post: a rich post carries every photo
+        # block in rich_message, a plain message just its single attachment.
+        replied_media_list = get_replied_media_list(message)
+        replied_video_media = replied_media_list[0] if replied_media_list else None
         replied_video = bool(replied_video_media)
         replied_document = get_replied_document(message)
         has_media_input = bool(message.photo or message.voice or message.document or replied_video or replied_document)
@@ -1366,11 +1369,17 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     f"\n[Replied-to message contains a sticker: {message.reply_to_message.sticker.emoji or 'sticker'}]"
                 )
             if replied_video:
-                replied_context += f"\n[Replied-to message contains {replied_video_media[3]}]"
+                if len(replied_media_list) > 1:
+                    replied_context += f"\n[Replied-to message contains {len(replied_media_list)} media items]"
+                else:
+                    replied_context += f"\n[Replied-to message contains {replied_video_media[3]}]"
             if replied_document:
                 replied_context += f"\n[Replied-to message contains {describe_document(replied_document)}]"
 
         media_bytes, media_mime, media_description = None, None, ""
+        # Every image of a multi-photo post/album, when one was resolved;
+        # empty keeps the single-media behaviour below untouched.
+        media_parts_data: list[tuple[bytes, str]] = []
         is_document = False
         if message.voice:
             media_bytes = await download_telegram_media(bot, message.voice.file_id)
@@ -1380,6 +1389,20 @@ def register_handlers(router: Router, bot: Bot) -> None:
             media_bytes = await download_telegram_media(bot, message.photo[-1].file_id)
             media_mime = "image/jpeg"
             media_description = "Photo"
+            if message.media_group_id:
+                # Tagged album outside a batch chat: siblings that already
+                # arrived join this request instead of being left behind.
+                album = await download_cached_album(
+                    bot,
+                    message.chat.id,
+                    message.media_group_id,
+                    include_file_id=message.photo[-1].file_id,
+                    include_message_id=message.message_id,
+                )
+                if len(album) > 1:
+                    media_parts_data = [(data, mime) for data, mime, _label in album]
+                    media_bytes, media_mime = album[0][0], album[0][1]
+                    media_description = f"Photo album ({len(album)} photos)"
         elif message.document:
             if not is_readable_document(message.document):
                 # Unreadable file: still answer any caption, otherwise say what I can read.
@@ -1417,6 +1440,44 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 media_bytes, media_mime, media_description = await _get_custom_emoji_input(
                     bot, message.reply_to_message
                 )
+
+        if not media_bytes and message.reply_to_message:
+            replied_msg = message.reply_to_message
+            # Replying to one album member ("summarize this") must cover the
+            # whole album: siblings were remembered as they arrived, since
+            # the Bot API cannot fetch them after the fact.
+            album_downloaded: list[tuple[bytes, str, str]] = []
+            if getattr(replied_msg, "media_group_id", None):
+                include_file_id = replied_msg.photo[-1].file_id if getattr(replied_msg, "photo", None) else None
+                album_downloaded = await download_cached_album(
+                    bot,
+                    message.chat.id,
+                    replied_msg.media_group_id,
+                    include_file_id=include_file_id,
+                    include_message_id=replied_msg.message_id,
+                )
+            if len(album_downloaded) > 1:
+                media_parts_data = [(data, mime) for data, mime, _label in album_downloaded]
+                media_bytes, media_mime = album_downloaded[0][0], album_downloaded[0][1]
+                media_description = f"Photo album ({len(album_downloaded)} photos)"
+                album_caption = get_cached_album_caption(message.chat.id, replied_msg.media_group_id)
+                if album_caption and album_caption not in replied_context:
+                    replied_context = (
+                        f"{replied_context}\n[Album caption: {album_caption}]" if replied_context else f"[Album caption: {album_caption}]"
+                    )
+            elif len(replied_media_list) > 1 and all((mime or "").startswith("image/") for _fid, mime, _sz, _desc in replied_media_list):
+                # Rich post: every photo block on the replied-to message.
+                parts: list[tuple[bytes, str]] = []
+                for file_id, mime, size, _description in replied_media_list:
+                    if size and size > TELEGRAM_DOWNLOAD_MAX_BYTES:
+                        continue
+                    data = await download_telegram_media(bot, file_id)
+                    if data:
+                        parts.append((data, mime))
+                if parts:
+                    media_parts_data = parts
+                    media_bytes, media_mime = parts[0]
+                    media_description = f"Post with {len(parts)} photos"
 
         if replied_video_media and not media_bytes:
             file_id, video_mime, video_size, video_description = replied_video_media
@@ -1580,9 +1641,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 if is_music_request(prompt):
                     _no_link_fallback = "I couldn't find a working link for that one right now."
             if media_bytes:
-                context_parts.append(
-                    "Media handling rule: The attached media is the primary evidence for the user's request. Answer what can actually be seen, heard, or read in it. Do not substitute web results, conversation history, or guesses for details that should come from the media. If the media cannot be inspected reliably, say so instead of inventing what happened."
-                )
+                media_rule = "Media handling rule: The attached media is the primary evidence for the user's request. Answer what can actually be seen, heard, or read in it. Do not substitute web results, conversation history, or guesses for details that should come from the media. If the media cannot be inspected reliably, say so instead of inventing what happened."
+                if media_parts_data:
+                    media_rule += f" The attached media is {len(media_parts_data)} images from a single post/album, in order — cover every image, not just the first."
+                context_parts.append(media_rule)
             _verbatim_reformat = (
                 not replied_context
                 and not media_bytes
@@ -1689,8 +1751,11 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 uploaded_gemini_file = await get_gemini_video_file(media_bytes, media_mime, media_description)
                 contents = [uploaded_gemini_file, final_prompt]
             elif media_bytes:
-                media_part = types.Part.from_bytes(data=media_bytes, mime_type=media_mime)
-                contents = [media_part, final_prompt]
+                if media_parts_data:
+                    contents = [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in media_parts_data] + [final_prompt]
+                else:
+                    media_part = types.Part.from_bytes(data=media_bytes, mime_type=media_mime)
+                    contents = [media_part, final_prompt]
             else:
                 contents = final_prompt
 
