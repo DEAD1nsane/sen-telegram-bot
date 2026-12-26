@@ -268,6 +268,31 @@ def _unbold_temperatures(text: str) -> str:
     return text
 
 
+def _weather_degrees_to_latex(text: str) -> str:
+    """Rewrite plain temperature values as inline LaTeX numbers.
+
+    ``41°F``, ``41°`` and ``41 degrees Fahrenheit`` become
+    ``\\(41^\\circ\\text{F}\\)`` / ``\\(41^\\circ\\)``, which
+    render_math_markup then turns into a Telegram math span — the format
+    the model spontaneously used for a Greenland answer and the user
+    wants for all weather replies. Values already in LaTeX contain no
+    literal ``°`` and pass through untouched. The unit letter is
+    preserved as written; choosing °F vs °C is the model's job (see the
+    weather instruction in the conversation handler).
+    """
+    if not text:
+        return text
+
+    def _word(m: re.Match) -> str:
+        unit = "F" if m.group(2).lower().startswith("f") else "C"
+        return f"\\({m.group(1)}^\\circ\\text{{{unit}}}\\)"
+
+    text = re.sub(r"(-?\d+(?:\.\d+)?)\s+degrees?\s+(Fahrenheit|Celsius)\b", _word, text, flags=re.I)
+    text = re.sub(r"(-?\d+(?:\.\d+)?)\s*°\s*([FC])\b", r"\\(\1^\\circ\\text{\2}\\)", text)
+    text = re.sub(r"(-?\d+(?:\.\d+)?)\s*°", r"\\(\1^\\circ\\)", text)
+    return text
+
+
 # The tags Telegram Rich HTML actually renders ("Rich HTML style" in the Bot
 # API docs). Rich clients DISPLAY UNSUPPORTED TAGS AS LITERAL TEXT, so this
 # set is the single source of truth for what may ship in a rich message —
@@ -1839,10 +1864,15 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 instructions += (
-                    "\nWeather answers: plain text only — no LaTeX, no $$...$$, no math notation. "
-                    "Write temperatures plainly (for example 41°F or 5°C), never bolded — no <b> tags "
-                    "or ** around a temperature — and do not show conversion calculations unless the "
-                    "user explicitly asks for them."
+                    "\nWeather answers: write temperature values as inline LaTeX numbers — "
+                    "\\(41^\\circ\\text{F}\\) or \\(-5^\\circ\\text{C}\\) — wherever a temperature "
+                    "(current, high/low, feels-like, dew point) appears, never bolded, and do NOT add "
+                    "standalone $$...$$ equation blocks or conversion calculations unless the user "
+                    "explicitly asks. Choose the unit automatically from the queried location's "
+                    "timezone/customary unit: °F for US locations, °C for most other places (for "
+                    "example Greenland, Canada, Europe); if the location or its timezone is unknown, "
+                    "default to °F. Other weather values (wind, humidity, pressure, precipitation) "
+                    "stay plain."
                 )
 
             from google.genai import types
@@ -1927,7 +1957,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 r"\s*\[ATTACH_SEARCH_IMAGE:\s*https?://[^\]\s]+\]\s*", "\n", response_text, flags=re.I
             ).strip()
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
-                response_text = _unbold_temperatures(response_text)
+                response_text = _weather_degrees_to_latex(_unbold_temperatures(response_text))
 
             try:
                 await send_ai_response(
