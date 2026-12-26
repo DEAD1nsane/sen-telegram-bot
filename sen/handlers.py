@@ -244,6 +244,30 @@ def render_math_markup(text: str) -> str:
     return text
 
 
+def _unbold_temperatures(text: str) -> str:
+    """Strip bold markup around temperature values in a weather reply.
+
+    The base instructions tell the model to bold concrete figures, so
+    temperatures arrive as ``<b>72°F</b>`` or ``<b>72</b>°F`` despite the
+    weather no-bold rule. Unwrap exactly those spans; other bold stays.
+    """
+    if not text:
+        return text
+    temp = (
+        r"-?\d+(?:\.\d+)?(?:\s*°\s*(?:[FC]\b|Fahrenheit\b|Celsius\b)?"
+        r"|\s+degrees?\s+(?:Fahrenheit|Celsius)\b)"
+    )
+    text = re.sub(r"<(?:b|strong)>\s*(" + temp + r")\s*</(?:b|strong)>", r"\1", text, flags=re.I)
+    text = re.sub(
+        r"<(?:b|strong)>\s*(-?\d+(?:\.\d+)?)\s*</(?:b|strong)>\s*(°\s*(?:[FC]\b|Fahrenheit\b|Celsius\b)?)",
+        r"\1\2",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"\*\*(" + temp + r")\*\*", r"\1", text, flags=re.I)
+    return text
+
+
 # The tags Telegram Rich HTML actually renders ("Rich HTML style" in the Bot
 # API docs). Rich clients DISPLAY UNSUPPORTED TAGS AS LITERAL TEXT, so this
 # set is the single source of truth for what may ship in a rich message —
@@ -1816,8 +1840,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 instructions += (
                     "\nWeather answers: plain text only — no LaTeX, no $$...$$, no math notation. "
-                    "Write temperatures plainly (for example 41°F or 5°C) and do not show conversion "
-                    "calculations unless the user explicitly asks for them."
+                    "Write temperatures plainly (for example 41°F or 5°C), never bolded — no <b> tags "
+                    "or ** around a temperature — and do not show conversion calculations unless the "
+                    "user explicitly asks for them."
                 )
 
             from google.genai import types
@@ -1901,6 +1926,8 @@ def register_handlers(router: Router, bot: Bot) -> None:
             response_text = re.sub(
                 r"\s*\[ATTACH_SEARCH_IMAGE:\s*https?://[^\]\s]+\]\s*", "\n", response_text, flags=re.I
             ).strip()
+            if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
+                response_text = _unbold_temperatures(response_text)
 
             try:
                 await send_ai_response(
