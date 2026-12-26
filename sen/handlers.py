@@ -293,6 +293,84 @@ def _weather_degrees_to_latex(text: str) -> str:
     return text
 
 
+#: Places whose customary temperature unit is Celsius. Anything not listed
+#: here — US locations and unknowns alike — defaults to Fahrenheit.
+_NON_US_WEATHER_MARKERS = (
+    "greenland", "nuuk", "canada", "canadian", "ontario", "quebec", "british columbia",
+    "alberta", "manitoba", "saskatchewan", "nova scotia", "new brunswick", "newfoundland",
+    "toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton", "winnipeg",
+    "mexico", "mexican", "mexico city",
+    "united kingdom", "britain", "england", "scotland", "wales", "northern ireland",
+    "ireland", "europe", "european", "france", "french", "germany", "german", "italy",
+    "italian", "spain", "spanish", "portugal", "netherlands", "dutch", "belgium",
+    "switzerland", "austria", "poland", "sweden", "norway", "denmark", "finland",
+    "iceland", "reykjavik", "greece", "turkey", "russia", "ukraine", "romania",
+    "bulgaria", "croatia", "serbia", "hungary", "czech", "slovakia",
+    "london", "paris", "berlin", "madrid", "rome",
+    "india", "china", "japan", "korea", "taiwan", "hong kong", "singapore", "malaysia",
+    "indonesia", "thailand", "vietnam", "philippines", "pakistan", "bangladesh",
+    "sri lanka", "nepal", "tokyo", "osaka", "seoul", "beijing", "shanghai", "delhi", "mumbai",
+    "australia", "new zealand", "sydney", "melbourne", "auckland", "fiji",
+    "south africa", "egypt", "nigeria", "kenya", "ethiopia", "morocco", "algeria",
+    "tunisia", "ghana", "cairo", "lagos", "nairobi", "johannesburg",
+    "israel", "saudi arabia", "united arab emirates", "qatar", "kuwait", "iraq", "iran",
+    "jordan", "lebanon", "dubai", "doha",
+    "brazil", "argentina", "chile", "peru", "colombia", "venezuela", "ecuador",
+    "bolivia", "paraguay", "uruguay", "buenos aires",
+)
+_NON_US_WEATHER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(m) for m in _NON_US_WEATHER_MARKERS) + r")\b", re.I
+)
+
+
+def _weather_forced_unit(prompt: str) -> str:
+    """Temperature unit for a weather prompt: °C for known non-US places, °F otherwise."""
+    return "C" if _NON_US_WEATHER_RE.search(prompt or "") else "F"
+
+
+def _convert_weather_units(text: str, target: str) -> str:
+    """Convert temperature values in `text` to the target unit (°F/°C).
+
+    Handles plain (``22°C``, ``72 degrees Fahrenheit``) and inline-LaTeX
+    (``\\(22^\\circ\\text{C}\\)``) forms, preserving each form. Values
+    already in the target unit keep their original formatting. The model
+    picks the unit by instruction but copies search sources verbatim —
+    Chicago came back °C — so this enforces the auto-unit rule after the
+    fact. Bare ``°`` values stay untouched (no source unit to convert from).
+    """
+    if not text or target not in ("F", "C"):
+        return text
+
+    def _fmt(value: str, src: str) -> str:
+        if src.upper() == target:
+            return value
+        v = float(value)
+        r = v * 9 / 5 + 32 if src.upper() == "C" else (v - 32) * 5 / 9
+        if "." not in value:
+            return str(int(round(r)))
+        return f"{r:.1f}".rstrip("0").rstrip(".")
+
+    def _plain(m: re.Match) -> str:
+        return f"{_fmt(m.group(1), m.group(2))}°{target}"
+
+    def _word(m: re.Match) -> str:
+        src = "F" if m.group(2).lower().startswith("f") else "C"
+        word_target = "Fahrenheit" if target == "F" else "Celsius"
+        return f"{_fmt(m.group(1), src)} degrees {word_target}"
+
+    def _latex(m: re.Match) -> str:
+        return f"\\({_fmt(m.group(1), m.group(2))}^\\circ\\text{{{target}}}\\)"
+
+    text = re.sub(
+        r"\\\(\s*(-?\d+(?:\.\d+)?)\s*\^\s*(?:\\circ|\{\\circ\})\s*\\text\{\s*([FC])\s*\}\s*\\\)",
+        _latex,
+        text,
+    )
+    text = re.sub(r"(-?\d+(?:\.\d+)?)\s+degrees?\s+(Fahrenheit|Celsius)\b", _word, text, flags=re.I)
+    text = re.sub(r"(-?\d+(?:\.\d+)?)\s*°\s*([FC])\b", _plain, text)
+    return text
+
+
 # The tags Telegram Rich HTML actually renders ("Rich HTML style" in the Bot
 # API docs). Rich clients DISPLAY UNSUPPORTED TAGS AS LITERAL TEXT, so this
 # set is the single source of truth for what may ship in a rich message —
@@ -1957,7 +2035,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 r"\s*\[ATTACH_SEARCH_IMAGE:\s*https?://[^\]\s]+\]\s*", "\n", response_text, flags=re.I
             ).strip()
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
-                response_text = _weather_degrees_to_latex(_unbold_temperatures(response_text))
+                response_text = _weather_degrees_to_latex(
+                    _convert_weather_units(_unbold_temperatures(response_text), _weather_forced_unit(prompt))
+                )
 
             try:
                 await send_ai_response(
