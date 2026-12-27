@@ -323,9 +323,83 @@ _NON_US_WEATHER_RE = re.compile(
 )
 
 
-def _weather_forced_unit(prompt: str) -> str:
-    """Temperature unit for a weather prompt: °C for known non-US places, °F otherwise."""
-    return "C" if _NON_US_WEATHER_RE.search(prompt or "") else "F"
+_US_TZ_RE = re.compile(
+    r"\b(?:eastern|central|mountain|pacific|alaskan|hawaiian)(?:\s+(?:time|daylight|standard))?\b"
+    r"|(?:america/(?:chicago|new_york|los_angeles|denver|phoenix|anchorage|juneau|sitka|yakutat|nome|adak|honolulu|boise|detroit|indiana|kentucky|menominee|north_dakota|metlakatla))"
+    r"|\b(?:cst|cdt|est|edt|mst|mdt|pst|pdt|akst|akdt|hst|hdt)\b",
+    re.I,
+)
+_NON_US_TZ_RE = re.compile(
+    r"\b(?:cet|cest|gmt|bst|ist|ast|adt|nst|ndt)\b"
+    r"|(?:europe/|america/nuuk|america/st_thomas|atlantic/)",
+    re.I,
+)
+_US_PLACE_RE = re.compile(
+    r"\b(?:united states|u\.s\.a\.|usa|america|"
+    r"alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|"
+    r"hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|"
+    r"michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|"
+    r"new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|"
+    r"rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|"
+    r"washington|west virginia|wisconsin|wyoming|"
+    r"chicago|minneapolis|denver|phoenix|los angeles|san francisco|seattle|portland|"
+    r"detroit|boise|anchorage|honolulu|springfield|duluth|rochester|fargo)\b",
+    re.I,
+)
+_RESIDENCE_RE = re.compile(
+    r"\b(?:live|lives|living|located|based|reside|residing|resident|from|hometown|home is|"
+    r"timezone|time zone)\b",
+    re.I,
+)
+
+
+def _classify_unit_text(text: str) -> str:
+    """Classify a text blob's timezone/unit signal: 'F', 'C', or '' (unknown)."""
+    if _US_TZ_RE.search(text):
+        return "F"
+    if _NON_US_TZ_RE.search(text):
+        return "C"
+    if _NON_US_WEATHER_RE.search(text):
+        return "C"
+    if _US_PLACE_RE.search(text):
+        return "F"
+    return ""
+
+
+def _user_forced_unit(prompt: str, history: list[str], saved: list[str], current_name: str) -> str:
+    """Temperature unit from the ASKER's timezone, defaulting to °F.
+
+    The queried place does not decide the unit — a US user asking about
+    the Netherlands still gets °F. Signals, in order: the asker's saved
+    memories, residence/timezone statements in their own history entries
+    (most recent first), then explicit timezone words in the prompt.
+    No signal means the user's timezone is unknown -> °F.
+    """
+    signal = _classify_unit_text("\n".join(saved or []))
+    if signal:
+        return signal
+    for entry in reversed(history or []):
+        speaker, _sep, body = entry.partition(":")
+        for sentence in re.split(r"(?<=[.!?])\s+", body):
+            own = speaker.strip() == current_name
+            mentions_asker = current_name in sentence
+            if own and (
+                _RESIDENCE_RE.search(sentence)
+                or _US_TZ_RE.search(sentence)
+                or _NON_US_TZ_RE.search(sentence)
+            ):
+                signal = _classify_unit_text(sentence)
+                if signal:
+                    return signal
+            elif mentions_asker and _RESIDENCE_RE.search(sentence):
+                signal = _classify_unit_text(sentence)
+                if signal:
+                    return signal
+    if _US_TZ_RE.search(prompt or ""):
+        return "F"
+    if _NON_US_TZ_RE.search(prompt or ""):
+        return "C"
+    return "F"
 
 
 def _convert_weather_units(text: str, target: str) -> str:
@@ -1946,10 +2020,11 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "\\(41^\\circ\\text{F}\\) or \\(-5^\\circ\\text{C}\\) — wherever a temperature "
                     "(current, high/low, feels-like, dew point) appears, never bolded, and do NOT add "
                     "standalone $$...$$ equation blocks or conversion calculations unless the user "
-                    "explicitly asks. Choose the unit automatically from the queried location's "
-                    "timezone/customary unit: °F for US locations, °C for most other places (for "
-                    "example Greenland, Canada, Europe); if the location or its timezone is unknown, "
-                    "default to °F. Other weather values (wind, humidity, pressure, precipitation) "
+                    "explicitly asks. Choose the unit from the asker's timezone/location as known "
+                    "from the conversation history or memory directives in the prompt (a US-timezone "
+                    "user gets °F even when asking about the Netherlands); do not use the queried "
+                    "place's unit. If the asker's timezone is unknown, default to °F. Other weather "
+                    "values (wind, humidity, pressure, precipitation) "
                     "stay plain."
                 )
 
@@ -2036,7 +2111,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
             ).strip()
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 response_text = _weather_degrees_to_latex(
-                    _convert_weather_units(_unbold_temperatures(response_text), _weather_forced_unit(prompt))
+                    _convert_weather_units(
+                        _unbold_temperatures(response_text),
+                        _user_forced_unit(prompt, history, saved, current_name),
+                    )
                 )
 
             try:
