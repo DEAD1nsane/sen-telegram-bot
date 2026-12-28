@@ -2090,6 +2090,12 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "values (wind, humidity, pressure, precipitation) "
                     "stay plain."
                 )
+            if saved:
+                instructions += (
+                    f"\nFinal reminder: the memory directives above are {current_name}'s own, set in "
+                    f"/memories. Apply any persona or voice they specify fully in this reply to "
+                    f"{current_name} — that is the voice for this reply."
+                )
 
             from google.genai import types
 
