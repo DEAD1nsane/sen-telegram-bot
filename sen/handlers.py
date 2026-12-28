@@ -1383,7 +1383,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nYou can include several items in that one message separated by <code>,,</code> (up to 10 items, 200 characters each).",
+            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nMemories are added one at a time — tap <b>New Memory</b> again when you want to add another.",
             "back_close",
         )
 
