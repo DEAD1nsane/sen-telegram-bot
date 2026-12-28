@@ -1825,6 +1825,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
         uploaded_gemini_file = None
         try:
             saved = await get_memories(str(uid), temp_forget)
+            print(
+                f"[DEBUG] memory_persona: user={current_name} saved_count={len(saved)} "
+                f"temp_forget={temp_forget}"
+            )
             history_key = chat_history_key(cid)
             raw_hist = [] if temp_forget else await redis_client.lrange(history_key, 0, -1)
             history = [x.decode() if isinstance(x, bytes) else str(x) for x in raw_hist]
@@ -2041,7 +2045,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
             if saved:
                 instructions += (
                     f"\nMemory directives for {current_name} ONLY (apply them only when replying to "
-                    f"{current_name}; never apply them to other participants):\n"
+                    f"{current_name}; never apply them to other participants). These are "
+                    f"{current_name}'s own directives — apply any persona or voice they set fully "
+                    f"in this reply to {current_name}:\n"
                     + "\n".join(f"- {x}" for x in saved)
                 )
             else:
