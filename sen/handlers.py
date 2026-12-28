@@ -1863,8 +1863,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "CONVERSATION HISTORY — this chat's recent messages, most recent last, with speaker names. "
                     "It is your working memory of the ongoing conversation: use it to resolve references "
                     'like "it", "that", "more", or "continue", keep threads straight across different '
-                    "participants, and continue naturally. The named speakers said those lines; the current "
-                    "user's instruction below is what you must act on now. If the user has clearly moved to "
+                    "participants, and continue naturally. The named speakers said those lines; entries "
+                    "marked 'Bot (to NAME)' were addressed to that participant only and may use a voice "
+                    "or persona from THAT participant's memory directives. The current user's instruction "
+                    "below is what you must act on now. If the user has clearly moved to "
                     "a new subject, follow the new subject and do not drag old topics back."
                     "\n<<<HISTORY>>>\n" + hist_text[:6000] + "\n<<<END HISTORY>>>"
                 )
@@ -1997,8 +1999,19 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     else "\nYou are being pulled into an existing conversation via a reply. Understand the context of the replied-to message and respond appropriately to continue that conversation."
                 )
                 instructions += _reply_note
+                if replied_author == "your own previous message":
+                    instructions += (
+                        f"\nThat earlier message of yours may have been shaped by another participant's "
+                        f"memory directives. Answer {current_name} directly in your normal voice unless "
+                        f"{current_name}'s own directives say otherwise — do not continue a persona, "
+                        f"third-person framing, or nickname established for someone else."
+                    )
             if saved:
-                instructions += "\nUser memory directives:\n" + "\n".join(f"- {x}" for x in saved)
+                instructions += (
+                    f"\nMemory directives for {current_name} ONLY (apply them only when replying to "
+                    f"{current_name}; never apply them to other participants):\n"
+                    + "\n".join(f"- {x}" for x in saved)
+                )
             if search_context:
                 instructions += (
                     "\nUse Web Search Context for current facts. Prefer retrieved sources over stale model knowledge."
@@ -2010,7 +2023,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "\nConversation history in the prompt is this chat's ongoing thread across all "
                     "participants — you have been part of it the whole time. Follow its references, "
                     "names, and open threads naturally, and attribute earlier statements to the speaker "
-                    "named there. Attached media and Web Search Context outrank history for facts about "
+                    "named there. Persona, third-person framing, nicknames, and voice established for "
+                    "another participant (in their 'Bot (to NAME)' replies or their memory directives) "
+                    "apply only to that participant — never carry them over to the current user. "
+                    "Attached media and Web Search Context outrank history for facts about "
                     "the media or searched topic itself. When the user moves to a new subject, follow "
                     "it and leave the old thread behind."
                 )
@@ -2133,7 +2149,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
             await redis_client.rpush(
                 history_key,
                 f"{current_name}: {(prompt or media_description or 'Media')[:600]}",
-                f"Bot: {clean_history[:1600]}",
+                f"Bot (to {current_name}): {clean_history[:1600]}",
             )
             await redis_client.ltrim(history_key, -HISTORY_MAX_ENTRIES, -1)
         except Exception as e:
