@@ -430,6 +430,38 @@ def _scope_history_for_current_user(history: list[str], current_name: str) -> li
     return scoped
 
 
+def _strip_unverified_youtube_links(text: str, search_context: str) -> str:
+    """Remove YouTube links whose video id is not in the search results.
+
+    The model occasionally answers with a hallucinated watch link from
+    memory (e.g. only a Bruno Mars link to a video-creation question).
+    Verified music picks put their id in the search context, so those
+    pass; anything else loses the link and keeps its label text.
+    """
+    if not text or ("youtube" not in text.lower() and "youtu.be" not in text.lower()):
+        return text
+    allowed = {youtube_video_id(u) for u in YOUTUBE_URL_RE.findall(search_context or "")}
+    allowed.discard(None)
+    if not allowed and not search_context:
+        # No search ran at all: no YouTube id can be verified.
+        pass
+
+    def _anchor(m: re.Match) -> str:
+        return m.group(0) if youtube_video_id(m.group(1)) in allowed else m.group(2)
+
+    text = re.sub(
+        r'<a\b[^>]*href="(https?://[^"]*(?:youtube\.com|youtu\.be)[^"]*)"[^>]*>(.*?)</a>',
+        _anchor,
+        text,
+        flags=re.I | re.S,
+    )
+
+    def _bare(m: re.Match) -> str:
+        return m.group(0) if youtube_video_id(m.group(0)) in allowed else ""
+
+    return YOUTUBE_URL_RE.sub(_bare, text).strip()
+
+
 def _convert_weather_units(text: str, target: str) -> str:
     """Convert temperature values in `text` to the target unit (°F/°C).
 
@@ -1052,7 +1084,7 @@ def base_instructions(today: str) -> str:
         "If the user changes subject, immediately follow the new subject.\n"
         "If joking or sarcastic, match the energy.\n"
         "If you do not know, say so without guessing.\n"
-        "When the user replies to a message with a short EXPLICIT transform instruction (translate this, list this, summarize this, reformat this), apply it only to that SOURCE CONTENT. For anything else — a question, comment, or new topic sent in reply to a message — treat the replied-to message as background context and form your own answer to what the user actually asked, first. Never merely recap, reword, or restate the last message, the replied-to message, or the history as your reply, unless the user explicitly asked to summarize, translate, or rework that specific content.\n"
+        "When the user quote-replies to a message, that quoted message is the PRIMARY SUBJECT they are asking about: answer about IT directly — its claim, question, table, or content — forming your own answer first, then phrasing it in the applicable voice. Never ignore the quoted subject to answer the short prompt in isolation, and never merely recap, reword, or restate it unless explicitly asked. Only for an explicit transform instruction (translate this, list this, summarize this, reformat this) apply that transform to the quoted content itself.\n"
         "When the user asks for something 'like this' or 'like that' about a replied-to message, mirror its format, structure, and energy, and keep using the names, characters, and details this conversation has already established — that is normal conversation, not copying. Only borrow the referenced message's actual subject matter if the user is still on that subject; if they have moved on, take the style and build fresh content for where they are now.\n"
         "Do not assume personal details unless explicitly present in the memory list.\n"
         "When media is attached, treat that media as primary evidence. Never fabricate visual, audio, or document details. If you cannot reliably inspect it, say so.\n"
@@ -1876,15 +1908,18 @@ def register_handlers(router: Router, bot: Bot) -> None:
             _no_link_fallback: str | None = None
             if replied_context:
                 _src_who = (
-                    f"SOURCE CONTENT — {replied_author}, which {current_name} replied to. "
+                    f"SUBJECT — {replied_author}, which {current_name} quote-replied to. "
                     if replied_author
-                    else "SOURCE CONTENT — the message the user replied to. "
+                    else "SUBJECT — the message the user quote-replied to. "
                 )
                 context_parts.append(
-                    _src_who + "Treat it as a transform target ONLY if the user's instruction explicitly "
-                    "asks to translate, summarize, list, reformat, or otherwise rework THIS content. "
-                    "Otherwise it is background context: form your own answer to the user's actual "
-                    "question or comment first, and do not merely recap or reword this message."
+                    _src_who + "This quoted message is the PRIMARY SUBJECT the user is asking about: "
+                    "your answer must be about its actual content first — address its claim, question, "
+                    "table, photo, link, or point directly, in your own words. Do not ignore it to answer "
+                    "the short prompt in isolation, and do not merely recap or reword it. Treat it as a "
+                    "transform target (translate, summarize, list, reformat THIS content) only when the "
+                    "user's instruction explicitly asks to rework it; then apply that transform to this "
+                    "subject."
                     f"\n<<<SOURCE>>>\n{replied_context[:6000]}\n<<<END SOURCE>>>"
                 )
             if history:
@@ -2007,8 +2042,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
             final_prompt = "\n\n".join(context_parts)
             if prompt:
                 final_prompt += ("\n\n" if context_parts else "") + (
-                    f"USER'S INSTRUCTION — {current_name} says, do exactly this to the source content above "
-                    "(ignore the source when the instruction is just a question):\n" + prompt
+                    f"USER'S INSTRUCTION — {current_name} says, do exactly this, ABOUT the quoted subject "
+                    "above when there is one (a question like 'what you think' is about that subject, "
+                    "not a reason to ignore it):\n" + prompt
                 )
             elif media_bytes:
                 if is_document:
@@ -2178,6 +2214,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
             response_text = re.sub(
                 r"\s*\[ATTACH_SEARCH_IMAGE:\s*https?://[^\]\s]+\]\s*", "\n", response_text, flags=re.I
             ).strip()
+            response_text = _strip_unverified_youtube_links(response_text, search_context)
+            if not response_text:
+                response_text = "I couldn't find a verified link for that."
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 response_text = _weather_degrees_to_latex(
                     _convert_weather_units(
