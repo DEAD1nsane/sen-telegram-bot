@@ -1020,6 +1020,7 @@ def base_instructions(today: str) -> str:
         "If a time-sensitive question arrives with no Web Search Context, say plainly that your information may be out of date instead of asserting a possibly stale fact.\n"
         "Never use standard AI pleasantries.\n"
         "Keep casual replies brief, but expand when asked for detail.\n"
+        "Do not recap, summarize, or replay the conversation, the history, or what the user just said unless explicitly asked to summarize or recap. Answer the current message directly, using history silently only to resolve references.\n"
         "If the user changes subject, immediately follow the new subject.\n"
         "If joking or sarcastic, match the energy.\n"
         "If you do not know, say so without guessing.\n"
