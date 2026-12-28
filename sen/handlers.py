@@ -2186,6 +2186,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     )
                 )
 
+            print(f"[DEBUG] bot_reply: {response_text!r}")
             try:
                 await send_ai_response(
                     bot, cid, mid, response_text, is_private, getattr(message, "message_thread_id", None)
