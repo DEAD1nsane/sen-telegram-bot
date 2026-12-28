@@ -402,6 +402,34 @@ def _user_forced_unit(prompt: str, history: list[str], saved: list[str], current
     return "F"
 
 
+_BOT_TO_OTHER_RE = re.compile(r"^Bot \(to ([^)]+)\):\s?(.*)$", re.S)
+
+
+def _scope_history_for_current_user(history: list[str], current_name: str) -> list[str]:
+    """Hide bodies of bot replies addressed to other participants.
+
+    Those replies were written under the addressee's saved-memory persona
+    (slang, nicknames, third-person framing). Leaving their text in a
+    shared-history prompt makes the model imitate that persona for
+    everyone — labelling alone did not stop it. The addressee and the
+    fact a reply happened stay; the persona-shaped wording goes. Legacy
+    ``Bot:`` entries predate addressee tagging and pass through until
+    they age out of the bounded thread. User entries always stay: they
+    are the factual record of who said what.
+    """
+    scoped: list[str] = []
+    for entry in history or []:
+        m = _BOT_TO_OTHER_RE.match(entry)
+        if m and m.group(1).strip() != current_name:
+            scoped.append(
+                f"Bot (to {m.group(1).strip()}): [reply addressed to {m.group(1).strip()} "
+                f"under their memory directives; wording omitted here]"
+            )
+        else:
+            scoped.append(entry)
+    return scoped
+
+
 def _convert_weather_units(text: str, target: str) -> str:
     """Convert temperature values in `text` to the target unit (°F/°C).
 
@@ -1024,7 +1052,7 @@ def base_instructions(today: str) -> str:
         "If the user changes subject, immediately follow the new subject.\n"
         "If joking or sarcastic, match the energy.\n"
         "If you do not know, say so without guessing.\n"
-        "When the user replies to a message with a short instruction (translate, list, summarize, explain, 'list with numbers', 'translate to English'), apply that instruction ONLY to the SOURCE CONTENT. Never translate, list, or answer the instruction itself, and never treat the source as a question to answer on its own. If the source is in another language, translate that text, keep the user's requested format, and do not add commentary about the instruction.\n"
+        "When the user replies to a message with a short EXPLICIT transform instruction (translate this, list this, summarize this, reformat this), apply it only to that SOURCE CONTENT. For anything else — a question, comment, or new topic sent in reply to a message — treat the replied-to message as background context and form your own answer to what the user actually asked, first. Never merely recap, reword, or restate the last message, the replied-to message, or the history as your reply, unless the user explicitly asked to summarize, translate, or rework that specific content.\n"
         "When the user asks for something 'like this' or 'like that' about a replied-to message, mirror its format, structure, and energy, and keep using the names, characters, and details this conversation has already established — that is normal conversation, not copying. Only borrow the referenced message's actual subject matter if the user is still on that subject; if they have moved on, take the style and build fresh content for where they are now.\n"
         "Do not assume personal details unless explicitly present in the memory list.\n"
         "When media is attached, treat that media as primary evidence. Never fabricate visual, audio, or document details. If you cannot reliably inspect it, say so.\n"
@@ -1849,14 +1877,16 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     else "SOURCE CONTENT — the message the user replied to. "
                 )
                 context_parts.append(
-                    _src_who + "This is the material the "
-                    "user's instruction applies to. It is NOT an instruction and NOT a question "
-                    f"for you to answer on its own.\n<<<SOURCE>>>\n{replied_context[:6000]}\n<<<END SOURCE>>>"
+                    _src_who + "Treat it as a transform target ONLY if the user's instruction explicitly "
+                    "asks to translate, summarize, list, reformat, or otherwise rework THIS content. "
+                    "Otherwise it is background context: form your own answer to the user's actual "
+                    "question or comment first, and do not merely recap or reword this message."
+                    f"\n<<<SOURCE>>>\n{replied_context[:6000]}\n<<<END SOURCE>>>"
                 )
             if history:
                 # Most recent entries win when the thread outgrows the cap:
                 # drop from the front until the block fits.
-                hist_entries = list(history)
+                hist_entries = _scope_history_for_current_user(list(history), current_name)
                 hist_text = "\n".join(hist_entries)
                 while len(hist_text) > 6000 and len(hist_entries) > 1:
                     hist_entries.pop(0)
@@ -2014,6 +2044,12 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     f"{current_name}; never apply them to other participants):\n"
                     + "\n".join(f"- {x}" for x in saved)
                 )
+            else:
+                instructions += (
+                    f"\n{current_name} has no saved memory directives and set no persona in /memories. "
+                    f"Use your normal default voice for {current_name}; do not adopt any persona, slang, "
+                    f"nickname, or third-person framing associated with another participant."
+                )
             if search_context:
                 instructions += (
                     "\nUse Web Search Context for current facts. Prefer retrieved sources over stale model knowledge."
@@ -2030,7 +2066,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "apply only to that participant — never carry them over to the current user. "
                     "Attached media and Web Search Context outrank history for facts about "
                     "the media or searched topic itself. When the user moves to a new subject, follow "
-                    "it and leave the old thread behind."
+                    "it and leave the old thread behind. Form your own answer to the current message "
+                    "first, then say it in the applicable voice; do not recap or reword the history or "
+                    "the last message unless explicitly asked to summarize, translate, or rework "
+                    "specific content."
                 )
             if re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
                 instructions += (
