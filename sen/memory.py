@@ -381,10 +381,11 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     removed_nums: list[int] = []
     if action == "add":
         parts = [re.sub(r"<[^>]+>", "", p.strip())[:200] for p in message.text.split(",,") if p.strip()][:10]
-        added_count = len(parts)
+        added_count = 0
         for part in parts:
             if await redis_client.lpos(key, part) is None:
                 await redis_client.rpush(key, part)
+                added_count += 1
         await redis_client.ltrim(key, -25, -1)
         await clear_interaction(cid, uid)
     elif action == "edit_number":

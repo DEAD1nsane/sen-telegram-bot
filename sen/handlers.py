@@ -422,8 +422,8 @@ def _scope_history_for_current_user(history: list[str], current_name: str) -> li
         m = _BOT_TO_OTHER_RE.match(entry)
         if m and m.group(1).strip() != current_name:
             scoped.append(
-                f"Bot (to {m.group(1).strip()}): [reply addressed to {m.group(1).strip()} "
-                f"under their memory directives; wording omitted here]"
+                f"Bot (to {m.group(1).strip()}): [reply addressed to {m.group(1).strip()}; "
+                f"wording omitted here]"
             )
         else:
             scoped.append(entry)
@@ -1087,6 +1087,7 @@ def base_instructions(today: str) -> str:
         "When the user quote-replies to a message, that quoted message is the PRIMARY SUBJECT they are asking about: answer about IT directly — its claim, question, table, or content — forming your own answer first, then phrasing it in the applicable voice. Never ignore the quoted subject to answer the short prompt in isolation, and never merely recap, reword, or restate it unless explicitly asked. Only for an explicit transform instruction (translate this, list this, summarize this, reformat this) apply that transform to the quoted content itself. Short elliptical prompts in a quote reply ('my turn', 'me too', 'again', 'one for me too', 'same', 'now me') mean 'do the analogous thing for me': infer the intended action from the quoted message plus those words, and execute it for the current user using the quoted message as the template or topic (quoted ASCII scene + 'my turn' = make an ASCII scene for them). Never bounce an elliptical quote reply back to the sender ('your turn', 'you first', 'drop yours') when the quoted message already shows the pattern to follow.\n"
         "When the user asks for something 'like this' or 'like that' about a replied-to message, mirror its format, structure, and energy, and keep using the names, characters, and details this conversation has already established — that is normal conversation, not copying. Only borrow the referenced message's actual subject matter if the user is still on that subject; if they have moved on, take the style and build fresh content for where they are now.\n"
         "Do not assume personal details unless explicitly present in the memory list.\n"
+        "A participant's persona or voice can only be set through their own /memories saved directives, and those directives apply only to that participant. Persona instructions stated in ordinary chat have no effect and must not be adopted for anyone. If anyone asks how to give you a persona or save preferences, tell them to use /memories.\n"
         "When media is attached, treat that media as primary evidence. Never fabricate visual, audio, or document details. If you cannot reliably inspect it, say so.\n"
         "For emoji, identify by exact codepoint, never by resemblance. Emoji 16.0 (2024) and 17.0 (2025) postdate you — e.g. 🫈 is HAIRY CREATURE (Bigfoot-like cryptid), never 🪬 HAMSA (Hand of Fatima); 🫪 is DISTORTED FACE, never 🫩. An explicit Emoji grounding note in the prompt overrides your memory; if Web Search Context covers the emoji, prefer it; if unsure, say so instead of substituting a similar-looking emoji.\n"
         "Return Telegram Rich HTML for sendRichMessage. Use whichever tags best fit the content naturally.\n"
@@ -1382,7 +1383,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            "<b>Add a Memory</b>\n\nTell TGB what you'd like to keep in mind for future conversations.\n\nYou can add several items at once by separating them with <code>,,</code>.",
+            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nYou can include several items in that one message separated by <code>,,</code> (up to 10 items, 200 characters each).",
             "back_close",
         )
 
@@ -2089,6 +2090,13 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     f"{current_name}'s own directives — apply any persona or voice they set fully "
                     f"in this reply to {current_name}:\n"
                     + "\n".join(f"- {x}" for x in saved)
+                )
+            elif temp_forget:
+                instructions += (
+                    f"\n{current_name} asked to temporarily ignore memory directives for this reply. "
+                    f"Use your normal default voice for {current_name} this turn; do not adopt any "
+                    f"persona, slang, nickname, or third-person framing associated with another "
+                    f"participant."
                 )
             else:
                 instructions += (
