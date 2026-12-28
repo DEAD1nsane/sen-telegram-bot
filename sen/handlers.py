@@ -39,6 +39,7 @@ from .media import (
     delete_gemini_file,
     describe_document,
     download_telegram_media,
+    extract_rich_text,
     get_gemini_video_file,
     get_replied_document,
     get_replied_media_list,
@@ -1660,6 +1661,12 @@ def register_handlers(router: Router, bot: Bot) -> None:
         current_name = get_user_display_name(message.from_user)
         if message.reply_to_message:
             _reply_text = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if not _reply_text:
+                # Rich ("advanced editor") messages carry no text/caption:
+                # pull the words out of their blocks or the quote is blank.
+                _rich = getattr(message.reply_to_message, "rich_message", None)
+                if _rich is not None:
+                    _reply_text = extract_rich_text(_rich)
             _reply_entities = (
                 getattr(message.reply_to_message, "entities", None)
                 if message.reply_to_message.text is not None

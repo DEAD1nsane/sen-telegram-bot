@@ -767,6 +767,54 @@ def get_replied_video_media(message: Message) -> tuple | None:
     return None
 
 
+def extract_rich_text(obj: Any) -> str:
+    """Collect the human-readable text carried by a RichMessage tree.
+
+    Rich ("advanced editor") messages keep their text in blocks, not in
+    Message.text/caption — a quote-reply to one therefore arrived with an
+    empty replied-to context and the bot answered that it saw a blank
+    feed. Walk the tree (via model_dump where available) gathering the
+    text/content strings in order: paragraphs, headings, list items,
+    table cells, blockquotes, and code blocks all count.
+    """
+    parts: list[str] = []
+    seen: set[int] = set()
+
+    def walk(value: Any, key_hint: str = "") -> None:
+        if value is None:
+            return
+        if isinstance(value, str):
+            if key_hint in ("text", "content") and value.strip():
+                parts.append(value.strip())
+            return
+        oid = id(value)
+        if oid in seen:
+            return
+        seen.add(oid)
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, str(k))
+            return
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                walk(item, key_hint)
+            return
+        dumped = None
+        try:
+            dumped = value.model_dump(mode="python", exclude_none=True)
+        except Exception:
+            dumped = None
+        if isinstance(dumped, dict):
+            for k, v in dumped.items():
+                walk(v, str(k))
+            return
+        for attr in ("text", "content", "blocks", "items", "children", "cells", "caption", "header", "footer"):
+            walk(getattr(value, attr, None), attr)
+
+    walk(obj)
+    return "\n".join(parts).strip()
+
+
 def get_replied_media_list(message: Message) -> list[tuple]:
     """Resolve ALL media from a replied-to message, in post order.
 
