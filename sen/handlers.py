@@ -70,7 +70,16 @@ from .search import (
     remember_last_search,
     youtube_video_id,
 )
-from .storage import clear_interaction, clear_menu_identity, get_interaction, get_memories, set_interaction
+from .storage import (
+    clear_interaction,
+    clear_menu_identity,
+    fetch_document_for_bot_message,
+    fetch_last_document,
+    get_interaction,
+    get_memories,
+    remember_document,
+    set_interaction,
+)
 
 if TYPE_CHECKING:
     from aiogram import Bot
@@ -1144,6 +1153,34 @@ def base_instructions(today: str) -> str:
     return instructions
 
 
+#: A follow-up whose document lives in the conversation, not the message:
+#: "summarize it", "chop it up", "pull the stats from that pdf". Only used
+#: when no document is attached or replied to directly, to decide whether
+#: the user's last document should be re-attached.
+_DOCUMENT_FOLLOWUP_RE = re.compile(
+    r"\b(?:summari[sz]e|summary|chop\s+it\s+up|break\s*(?:it\s*)?down|breakdown|"
+    r"pull\s+(?:the\s+)?stats|extract|what\s+does\s+it\s+say|read\s+it|"
+    r"(?:the|that|this)\s+(?:pdf|document|doc|file))\b",
+    re.I,
+)
+
+
+def document_followup_request(prompt: str) -> bool:
+    """True when a follow-up is asking for work on a document already sent."""
+    return bool(prompt and _DOCUMENT_FOLLOWUP_RE.search(prompt))
+
+
+def document_reference_request(prompt: str) -> bool:
+    """True when a reply to a document reply still points at that document.
+
+    Broader than document_followup_request ("what year is that data from?")
+    because the reply target already pins the topic; an unrelated reply to
+    the same bot message ("what's the weather?") must not re-attach the file
+    and hijack the turn.
+    """
+    return bool(prompt and (document_followup_request(prompt) or _DEICTIC_RE.search(prompt)))
+
+
 def bare_sources_request(prompt: str) -> bool:
     """True when a "sources" demand should reuse the conversation's last search."""
     if not prompt or not _SOURCE_WORD_RE.search(prompt):
@@ -1697,6 +1734,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         # empty keeps the single-media behaviour below untouched.
         media_parts_data: list[tuple[bytes, str]] = []
         is_document = False
+        active_document = None
         if message.voice:
             media_bytes = await download_telegram_media(bot, message.voice.file_id)
             media_mime = getattr(message.voice, "mime_type", None) or "audio/ogg"
@@ -1759,6 +1797,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     return
                 media_bytes, media_mime, media_description = prepare_document(message.document, data)
                 is_document = True
+                active_document = message.document
                 if not media_bytes:
                     await message.answer(DOCUMENT_EMPTY_ERROR, reply_to_message_id=None if is_private else mid)
                     return
@@ -1850,6 +1889,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 return
             media_bytes, media_mime, media_description = prepare_document(replied_document, data)
             is_document = True
+            active_document = replied_document
             if not media_bytes:
                 await message.answer(DOCUMENT_EMPTY_ERROR, reply_to_message_id=None if is_private else mid)
                 return
@@ -1857,10 +1897,44 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 f"Replied document downloaded: message_id={getattr(message.reply_to_message, 'message_id', None)} size={len(data)} mime={media_mime}"
             )
 
+        if not media_bytes and not replied_document:
+            recalled_document = None
+            if reply_to_bot and message.reply_to_message and document_reference_request(prompt):
+                recalled_document = await fetch_document_for_bot_message(
+                    message.chat.id, message.reply_to_message.message_id
+                )
+            if (
+                recalled_document is None
+                and document_followup_request(prompt)
+                and (reply_to_bot or not message.reply_to_message)
+            ):
+                recalled_document = await fetch_last_document(message.chat.id, message.from_user.id)
+            if recalled_document is not None and is_readable_document(recalled_document):
+                document_size = getattr(recalled_document, "file_size", None) or 0
+                if document_size <= TELEGRAM_DOWNLOAD_MAX_BYTES:
+                    data = await download_telegram_media(bot, recalled_document.file_id)
+                    if data:
+                        media_bytes, media_mime, media_description = prepare_document(
+                            recalled_document, data
+                        )
+                        if media_bytes:
+                            is_document = True
+                            active_document = recalled_document
+                            print(
+                                f"Recalled document for follow-up: {media_description} "
+                                f"size={len(data)} mime={media_mime}"
+                            )
+
         if not prompt and replied_context and not media_bytes:
             prompt = "What are your thoughts on this?"
         if not (prompt or replied_context or media_bytes):
             return
+
+        if active_document is not None:
+            # Last-document first, so a tagged follow-up works even if
+            # generation below fails; the bot-reply mapping is added
+            # once the reply actually goes out.
+            await remember_document(cid, uid, None, active_document)
 
         uploaded_gemini_file = None
         try:
@@ -1960,6 +2034,12 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
             if media_description:
                 context_parts.append(f"Incoming Media: {media_description}")
+            if is_document and replied_context:
+                context_parts.append(
+                    "The attached document is the source material for the user's instruction. "
+                    "The replied-to message above is only an earlier description of it — "
+                    "work from the document itself, not from that description."
+                )
             _emoji_note = _emoji_grounding_note(prompt, replied_context)
             if _emoji_note:
                 context_parts.append(_emoji_note)
@@ -2261,8 +2341,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
 
             print(f"[DEBUG] bot_reply: {response_text!r}")
+            sent_message = None
             try:
-                await send_ai_response(
+                sent_message = await send_ai_response(
                     bot, cid, mid, response_text, is_private, getattr(message, "message_thread_id", None)
                 )
             except Exception as rich_error:
@@ -2271,7 +2352,13 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     html.unescape(strip_send_markers(re.sub(r"<[^>]+>", "", response_text))).strip()
                     or "I didn't receive a response."
                 )
-                await message.answer(fallback, reply_to_message_id=None if is_private else mid)
+                sent_message = await message.answer(
+                    fallback, reply_to_message_id=None if is_private else mid
+                )
+            if active_document is not None:
+                await remember_document(
+                    cid, uid, getattr(sent_message, "message_id", None), active_document
+                )
 
             clean_history = html.unescape(strip_send_markers(re.sub(r"<[^>]+>", "", response_text))).strip()
             await redis_client.rpush(
