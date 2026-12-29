@@ -108,6 +108,11 @@ class InstructionContentTest(unittest.TestCase):
     def test_bot_is_honest_about_its_reach(self):
         self.assertIn("you have no way to DM another user", self.instructions)
 
+    def test_python_entry_point_keeps_double_underscores(self):
+        self.assertIn('if __name__ == "__main__":', self.instructions)
+        self.assertIn('NEVER write if name == "main":', self.instructions)
+        self.assertIn("prints and sleeps only", self.instructions)
+
 
 class SendMarkerTest(unittest.TestCase):
     def test_markers_are_stripped(self):
