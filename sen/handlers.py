@@ -655,16 +655,34 @@ def _ensure_list_breaks(text: str) -> str:
 
 
 def _markdown_to_rich_html(text: str) -> str:
-    """Convert Markdown formatting to Telegram Rich HTML tags."""
+    """Convert Markdown formatting to Telegram Rich HTML tags.
+
+    Code is protected first: without that, the __bold__ rule below eats
+    Python dunders inside code blocks, turning __name__ == "__main__"
+    into <b>name</b> == "<b>main</b>" — which is why every script the
+    bot wrote shipped with a bare, undefined `name`.
+    """
     if not text:
         return text
+    protected: list[str] = []
+
+    def protect(value: str) -> str:
+        protected.append(value)
+        return f"\x00CODE{len(protected) - 1}\x00"
+
+    text = re.sub(
+        r"<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>",
+        lambda m: protect(m.group(0)),
+        text,
+        flags=re.I | re.S,
+    )
+    text = re.sub(r"`([^`\n]+?)`", lambda m: protect(f"<code>{m.group(1)}</code>"), text)
     text = re.sub(r"__([^_]+?)__", r"<b>\1</b>", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"(?<!\w)_([^_\s].*?[^_\s])_(?!\w)", r"<i>\1</i>", text)
     text = re.sub(r"(?<!\w)\*(?!\*)(.+?)(?<!\*)\*(?!\w)", r"<i>\1</i>", text)
     text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
     text = re.sub(r"\|\|(.+?)\|\|", r"<tg-spoiler>\1</tg-spoiler>", text)
-    text = re.sub(r"`([^`\n]+?)`", r"<code>\1</code>", text)
     text = re.sub(r"\[([^\]]+?)\]\((https?://[^\)]+?)\)", r'<a href="\2">\1</a>', text)
     # Markdown headings become REAL headings, not bold: <h1>..<h6> is the
     # only way to get a rendered heading size, and collapsing them to <b>
@@ -681,6 +699,8 @@ def _markdown_to_rich_html(text: str) -> str:
     # A horizontal rule is a divider; it used to become an em dash, which is
     # a different thing entirely.
     text = re.sub(r"^\s*([-*_]){3,}\s*$", "<hr/>", text, flags=re.M)
+    for i, value in enumerate(protected):
+        text = text.replace(f"\x00CODE{i}\x00", value)
     return text
 
 
@@ -695,8 +715,11 @@ def _markdown_blockquote(match: re.Match) -> str:
 def clean_ai_output(text: str, plain_lists: bool = False) -> str:
     """Strip markdown code fences, convert plain text lists, and sanitize for RichMessage."""
     text = (text or "I didn't receive a response.").strip()
-    text = re.sub(r"^```(?:html)?\s*", "", text, flags=re.I)
-    text = re.sub(r"\s*```$", "", text)
+    # Only unwrap a ```html fence around rich HTML. Stripping every
+    # leading/trailing fence here broke whole-message code blocks: the
+    # ```python opener lost its backticks, never became <pre><code>,
+    # and the markdown pass then ate its __dunders__ as bold markup.
+    text = re.sub(r"^```html\s*\n?(.*?)\n?```$", r"\1", text, flags=re.I | re.S)
     text = _ensure_list_breaks(text)
     text = re.sub(
         r"```(\w+)\n(.*?)```",

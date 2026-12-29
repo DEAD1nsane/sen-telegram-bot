@@ -240,6 +240,22 @@ class RichHtmlSanitizerTest(unittest.TestCase):
     def test_markdown_spoiler_uses_rich_tag_at_source(self):
         out = clean_ai_output("mark this ||hidden|| as spoiler")
         self.assertIn("<tg-spoiler>hidden</tg-spoiler>", out)
+
+    def test_python_dunders_survive_code_blocks(self):
+        # Regression: the __bold__ markdown rule ate __name__/__main__
+        # inside code, shipping scripts with a bare undefined `name`.
+        fenced = clean_ai_output('```python\nif __name__ == "__main__":\n    go()\n```')
+        self.assertIn('if __name__ == "__main__":', fenced)
+        rich = clean_ai_output(
+            '<pre><code class="language-python">if __name__ == "__main__":</code></pre>'
+        )
+        self.assertIn('if __name__ == "__main__":', rich)
+        inline = clean_ai_output("the guard is `__name__` here")
+        self.assertIn("<code>__name__</code>", inline)
+
+    def test_double_underscore_bold_still_works_outside_code(self):
+        out = clean_ai_output("this is __bold__ text")
+        self.assertIn("<b>bold</b>", out)
         self.assertNotIn("span", out)
 
 
