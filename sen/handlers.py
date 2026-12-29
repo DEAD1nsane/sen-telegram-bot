@@ -720,7 +720,6 @@ def clean_ai_output(text: str, plain_lists: bool = False) -> str:
     # ```python opener lost its backticks, never became <pre><code>,
     # and the markdown pass then ate its __dunders__ as bold markup.
     text = re.sub(r"^```html\s*\n?(.*?)\n?```$", r"\1", text, flags=re.I | re.S)
-    text = _ensure_list_breaks(text)
     text = re.sub(
         r"```(\w+)\n(.*?)```",
         lambda m: f'<pre><code class="language-{m.group(1)}">{m.group(2).strip()}</code></pre>',
@@ -728,6 +727,18 @@ def clean_ai_output(text: str, plain_lists: bool = False) -> str:
         flags=re.S,
     )
     text = re.sub(r"```\n?(.*?)```", lambda m: f"<pre><code>{m.group(1).strip()}</code></pre>", text, flags=re.S)
+    # Protect code blocks from every pass below. The list converter walks
+    # line by line and turned ASCII lines starting with *, -, or • into
+    # bullet items, shredding star-filled scenes (outer space) out of
+    # their <pre> block; _ensure_list_breaks could split them too.
+    protected_pre: list[str] = []
+
+    def protect_pre(match: re.Match) -> str:
+        protected_pre.append(match.group(0))
+        return f"\x00PRE{len(protected_pre) - 1}\x00"
+
+    text = re.sub(r"<pre\b[^>]*>.*?</pre>", protect_pre, text, flags=re.I | re.S)
+    text = _ensure_list_breaks(text)
     text = _markdown_to_rich_html(text)
 
     lang_labels = re.compile(
@@ -755,6 +766,10 @@ def clean_ai_output(text: str, plain_lists: bool = False) -> str:
             result.append(lines[i])
             i += 1
     text = "\n".join(result)
+
+    # The language-label pass above can create fresh <pre> blocks; protect
+    # those from the list converter too.
+    text = re.sub(r"<pre\b[^>]*>.*?</pre>", protect_pre, text, flags=re.I | re.S)
 
     if not plain_lists:
         lines = text.split("\n")
@@ -810,6 +825,8 @@ def clean_ai_output(text: str, plain_lists: bool = False) -> str:
             result.append(f"</{tag}>")
         text = "\n".join(result)
 
+    for i, value in enumerate(protected_pre):
+        text = text.replace(f"\x00PRE{i}\x00", value)
     return sanitize_rich_html(render_math_markup(text)).strip()
 
 

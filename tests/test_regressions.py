@@ -267,6 +267,20 @@ class RichHtmlSanitizerTest(unittest.TestCase):
         inline = clean_ai_output("the guard is `__name__` here")
         self.assertIn("<code>__name__</code>", inline)
 
+    def test_ascii_stars_survive_list_conversion(self):
+        # Regression: the list converter walked inside <pre> blocks and
+        # turned ASCII lines starting with *, -, or • into bullet items,
+        # shredding star-filled scenes (outer space) out of the code block.
+        scene = "```\n.  *  .   *\n* [o_o] . . /==/==\\\\ *\n-.___.-  *  .\n```"
+        out = clean_ai_output(scene)
+        self.assertIn("<pre><code>", out)
+        self.assertIn("* [o_o]", out)
+        self.assertNotIn("<li>", out)
+        self.assertNotIn("<ul>", out)
+        # Real lists outside code still convert.
+        listed = clean_ai_output("- one\n- two")
+        self.assertIn("<li>one</li>", listed)
+
     def test_double_underscore_bold_still_works_outside_code(self):
         out = clean_ai_output("this is __bold__ text")
         self.assertIn("<b>bold</b>", out)
