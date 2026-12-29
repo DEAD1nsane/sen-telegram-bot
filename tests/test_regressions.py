@@ -122,6 +122,11 @@ class InstructionContentTest(unittest.TestCase):
         self.assertIn('NEVER write if name == "main":', self.instructions)
         self.assertIn("prints and sleeps only", self.instructions)
 
+    def test_ascii_art_stays_small_and_unfilled(self):
+        self.assertIn("at most 44 characters wide and 26 lines tall", self.instructions)
+        self.assertIn("NEVER fill the shape solid with @", self.instructions)
+        self.assertIn("silhouette must be recognizable", self.instructions)
+
 
 class SendMarkerTest(unittest.TestCase):
     def test_markers_are_stripped(self):
