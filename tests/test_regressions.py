@@ -108,6 +108,10 @@ class InstructionContentTest(unittest.TestCase):
     def test_bot_is_honest_about_its_reach(self):
         self.assertIn("you have no way to DM another user", self.instructions)
 
+    def test_one_off_formatting_does_not_stick(self):
+        self.assertIn("One-off formatting instructions apply to ONE reply only", self.instructions)
+        self.assertIn("returns to normal formatting", self.instructions)
+
     def test_exclusions_outrank_quote_template(self):
         self.assertIn("Explicit exclusions outrank the quote-reply template rule", self.instructions)
         self.assertIn("without the script", self.instructions)
