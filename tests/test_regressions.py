@@ -265,6 +265,16 @@ class RichHtmlSanitizerTest(unittest.TestCase):
         self.assertIn("Winner", out)
         self.assertRegex(out, r"<br\s*/?>")
 
+    def test_collapsible_toggles_ship_closed(self):
+        # Model kept adding <details open>, dumping sections expanded.
+        out = clean_ai_output(
+            "<details open><summary>Framework</summary>long content</details>"
+        )
+        self.assertIn("<details><summary>Framework</summary>", out)
+        self.assertNotIn("open", out)
+        out2 = sanitize_rich_html('<details open="open"><summary>X</summary>y</details>')
+        self.assertNotIn("open", out2)
+
     def test_markdown_spoiler_uses_rich_tag_at_source(self):
         out = clean_ai_output("mark this ||hidden|| as spoiler")
         self.assertIn("<tg-spoiler>hidden</tg-spoiler>", out)

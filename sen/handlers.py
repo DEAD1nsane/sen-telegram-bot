@@ -607,6 +607,9 @@ def sanitize_rich_html(text: str) -> str:
         return match.group(0) if name in _RICH_ALLOWED_TAGS else ""
 
     text = re.sub(r"</?[a-zA-Z][^>]*>", _keep_supported, text)
+    # Collapsible toggles always ship CLOSED: the model kept adding the
+    # open attribute, dumping the whole section expanded in chat.
+    text = re.sub(r"<details\b[^>]*>", "<details>", text, flags=re.I)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -1156,8 +1159,8 @@ def base_instructions(today: str) -> str:
         "bare word expandable as an attribute — <blockquote expandable>...</blockquote> — to fold it closed by "
         "default. <aside>Pull quote<cite>Author</cite></aside> is a centered pull quote. A horizontal divider is "
         "<hr/>.\n"
-        "Collapsible sections: <details><summary>Title</summary>content</details>; add open as an attribute to start "
-        "expanded. Nested rich content is allowed inside.\n"
+        "Collapsible sections: <details><summary>Title</summary>content</details> — ALWAYS sent closed, "
+        "never add the open attribute. Nested rich content is allowed inside.\n"
         "Tables: <table bordered striped compact><caption>Table caption</caption><tr><th>Head</th></tr>"
         "<tr><td>cell</td></tr></table>. Use <th> for header cells, <caption> for the caption, and the attributes "
         'colspan, rowspan, align="left|center|right" and valign="top|middle|bottom" on cells. Never use Markdown '
