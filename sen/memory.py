@@ -422,14 +422,9 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     if action == "add":
         sub = f"➕ {name} added {added_count} new memories!" if added_count != 1 else f"➕ {name} added a new memory!"
     elif action == "edit_number":
-        sub = f"📝 {name} edited memory #{edited_num}!"
+        sub = f"📝 {name} edited a memory!"
     elif action == "forget":
-        if len(removed_nums) == 1:
-            sub = f"🗑️ {name} removed memory #{removed_nums[0]}!"
-        elif len(removed_nums) > 1:
-            sub = f"🗑️ {name} removed {len(removed_nums)} memories!"
-        else:
-            sub = f"🗑️ {name} removed a memory!"
+        sub = f"🗑️ {name} removed a memory!"
     else:
         sub = f"✅ {name} updated memories!"
     # Refresh the menu in place so the user sees the updated list immediately.
