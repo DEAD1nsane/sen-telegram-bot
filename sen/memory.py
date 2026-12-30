@@ -380,7 +380,8 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     edited_num = 0
     removed_nums: list[int] = []
     if action == "add":
-        parts = [re.sub(r"<[^>]+>", "", p.strip())[:200] for p in message.text.split(",,") if p.strip()][:10]
+        single = re.sub(r"<[^>]+>", "", message.text.strip())[:200]
+        parts = [single] if single else []
         added_count = 0
         for part in parts:
             if await redis_client.lpos(key, part) is None:
@@ -406,7 +407,7 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
         await clear_interaction(cid, uid)
     elif action == "forget":
         memories = await get_memories(str(uid), temp_forget)
-        removed_nums = sorted({int(n.strip()) for n in message.text.split(",,") if n.strip().isdigit()})
+        removed_nums = [int(message.text.strip())] if message.text.strip().isdigit() else []
         for idx in sorted({n - 1 for n in removed_nums}, reverse=True):
             if 0 <= idx < len(memories):
                 memories.pop(idx)
