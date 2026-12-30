@@ -433,11 +433,13 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     else:
         sub = f"✅ {name} updated memories!"
     # Refresh the menu in place so the user sees the updated list immediately.
-    # Falls back to a tiny confirmation if the menu already expired.
+    # In groups the add/edit/remove is also announced publicly — for every
+    # user, not only when the ephemeral refresh happens to fail (that made
+    # the announcement appear for some users and not others).
     refreshed = False
     if bot is not None:
         refreshed = await refresh_memory_menu(bot, cid, uid, sub)
-    if not refreshed:
+    if bot is not None and (chat_id != uid or not refreshed):
         try:
             from aiogram.types import InputRichBlockParagraph, InputRichMessage, RichTextBold, RichTextSubscript
 
