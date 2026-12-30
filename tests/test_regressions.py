@@ -122,6 +122,20 @@ class InstructionContentTest(unittest.TestCase):
         self.assertIn('NEVER write if name == "main":', self.instructions)
         self.assertIn("prints and sleeps only", self.instructions)
 
+    def test_temp_forget_drops_persona_only_not_history(self):
+        # "temporarily forget all memories" = drop the /memories persona
+        # for that one reply; history/context stay, and the bot must not
+        # claim session-wide memory loss.
+        import inspect
+
+        import sen.handlers as handlers
+
+        src = inspect.getsource(handlers)
+        self.assertNotIn("raw_hist = [] if temp_forget", src)
+        self.assertIn("for THIS REPLY ONLY", src)
+        self.assertIn("conversation history and prior", src)
+        self.assertIn("never claim memories are disabled for", src)
+
     def test_ascii_art_stays_small_and_unfilled(self):
         self.assertIn("at most 44 characters wide and 26 lines tall", self.instructions)
         self.assertIn("NEVER fill the shape solid with @", self.instructions)

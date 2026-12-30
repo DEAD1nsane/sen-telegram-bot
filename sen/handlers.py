@@ -1988,7 +1988,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 f"temp_forget={temp_forget}"
             )
             history_key = chat_history_key(cid)
-            raw_hist = [] if temp_forget else await redis_client.lrange(history_key, 0, -1)
+            # Temp-forget drops only the /memories persona for this one
+            # reply; conversation history stays fully in context.
+            raw_hist = await redis_client.lrange(history_key, 0, -1)
             history = [x.decode() if isinstance(x, bytes) else str(x) for x in raw_hist]
 
             use_search = detect_explicit_search_intent(prompt) if media_bytes else detect_search_intent(prompt)
@@ -2240,10 +2242,15 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
             elif temp_forget:
                 instructions += (
-                    f"\n{current_name} asked to temporarily ignore memory directives for this reply. "
-                    f"Use your normal default voice for {current_name} this turn; do not adopt any "
-                    f"persona, slang, nickname, or third-person framing associated with another "
-                    f"participant."
+                    f"\n{current_name} asked to temporarily forget their saved memory directives "
+                    f"for THIS REPLY ONLY: drop the persona/voice from /memories and use your "
+                    f"normal default voice for {current_name} this turn; do not adopt any persona, "
+                    f"slang, nickname, or third-person framing from saved directives or another "
+                    f"participant. This changes nothing else: conversation history and prior "
+                    f"context are still fully available — never claim memories are disabled for "
+                    f"the session, that you have no access to past context, or that anything was "
+                    f"deleted. Do not announce the persona drop unless asked; just answer normally. "
+                    f"The saved directives return on the next reply."
                 )
             else:
                 instructions += (
