@@ -439,7 +439,7 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     refreshed = False
     if bot is not None:
         refreshed = await refresh_memory_menu(bot, cid, uid, sub)
-    if bot is not None and (chat_id != uid or not refreshed):
+    if bot is not None and (cid != uid or not refreshed):
         try:
             from aiogram.types import InputRichBlockParagraph, InputRichMessage, RichTextBold, RichTextSubscript
 
