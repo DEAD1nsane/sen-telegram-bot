@@ -142,11 +142,25 @@ def get_memory_rich_message(text: str, menu_type: str = "main", memories: list[s
                 align="center",
             ),
             InputRichBlockButtons(
-                buttons=[RichMessageButton(text="🫯 Clear All", callback_data="memory_forget_all", style="danger")],
+                buttons=[RichMessageButton(text="➕ New Memory", callback_data="memory_add", style="success")],
                 align="center",
             ),
             InputRichBlockButtons(
                 buttons=[RichMessageButton(text="📢 Share to Group", callback_data="memory_share", style="success")],
+                align="center",
+            ),
+            InputRichBlockButtons(
+                buttons=[
+                    RichMessageButton(text="↩️ Back", callback_data="memory_home"),
+                    RichMessageButton(text="❌ Close", callback_data="memory_close", style="danger"),
+                ],
+                align="center",
+            ),
+        ]
+    elif menu_type == "remove":
+        blocks += [
+            InputRichBlockButtons(
+                buttons=[RichMessageButton(text="🫯 Clear All", callback_data="memory_forget_all", style="danger")],
                 align="center",
             ),
             InputRichBlockButtons(

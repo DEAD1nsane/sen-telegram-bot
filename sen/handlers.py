@@ -1498,7 +1498,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
             if not memories
             else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as your next message in this chat. Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
         )
-        await edit_memory_menu(bot, callback, body, "back_close", memories)
+        await edit_memory_menu(bot, callback, body, "remove" if memories else "back_close", memories)
 
     @router.callback_query(F.data == "memory_forget_all")
     async def handle_memory_forget_all(callback: CallbackQuery):
@@ -1527,8 +1527,8 @@ def register_handlers(router: Router, bot: Bot) -> None:
             "back_close",
         )
 
-    @router.callback_query(F.data == "memory_back")
-    async def handle_memory_back(callback: CallbackQuery):
+    @router.callback_query(F.data == "memory_home")
+    async def handle_memory_home(callback: CallbackQuery):
         if not await authorize_memory_callback(callback, bot):
             return
         await clear_interaction(callback.message.chat.id, callback.from_user.id)
@@ -1540,6 +1540,20 @@ def register_handlers(router: Router, bot: Bot) -> None:
             f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you.",
             "main",
         )
+
+    @router.callback_query(F.data == "memory_back")
+    async def handle_memory_back(callback: CallbackQuery):
+        # Sub-screens (Add/Edit/Remove/Clear-all confirm) go back to the
+        # View list, not all the way to the main menu.
+        if not await authorize_memory_callback(callback, bot):
+            return
+        await clear_interaction(callback.message.chat.id, callback.from_user.id)
+        await callback.answer()
+        memories = await get_memories(str(callback.from_user.id))
+        body = "<b>What TGB Remembers</b>\n\nThese are the saved instructions and details currently available to TGB."
+        if not memories:
+            body += "\n\nNothing has been saved yet."
+        await edit_memory_menu(bot, callback, body, "view", memories)
 
     @router.callback_query(F.data == "memory_close")
     async def handle_memory_close(callback: CallbackQuery):
