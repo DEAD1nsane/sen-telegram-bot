@@ -307,7 +307,21 @@ class RichHtmlSanitizerTest(unittest.TestCase):
 
     def test_double_underscore_bold_still_works_outside_code(self):
         out = clean_ai_output("this is __bold__ text")
-        self.assertIn("<b>bold</b>", out)
+        self.assertIn("<b><u>bold</u></b>", out)
+
+    def test_bold_text_is_also_underlined(self):
+        # Owner preference: bold always renders underlined too, however
+        # the model emitted it.
+        self.assertIn("<b><u>Bug Fixes:</u></b>", clean_ai_output("<b>Bug Fixes:</b> x"))
+        self.assertIn(
+            "<strong><u>Bug Fixes:</u></strong>",
+            clean_ai_output("<strong>Bug Fixes:</strong> x"),
+        )
+        self.assertIn("<b><u>Bug Fixes:</u></b>", clean_ai_output("**Bug Fixes:** x"))
+        # Already-underlined bold does not double-nest.
+        out = clean_ai_output("<b><u>Bug Fixes:</u></b> x")
+        self.assertNotIn("<u><u>", out)
+        self.assertNotIn("</u></u>", out)
         self.assertNotIn("span", out)
 
 

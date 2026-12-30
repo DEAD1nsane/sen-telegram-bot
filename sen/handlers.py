@@ -610,6 +610,11 @@ def sanitize_rich_html(text: str) -> str:
     # Collapsible toggles always ship CLOSED: the model kept adding the
     # open attribute, dumping the whole section expanded in chat.
     text = re.sub(r"<details\b[^>]*>", "<details>", text, flags=re.I)
+    # Bold text is also underlined, always — deterministic here so it
+    # holds whether the model emitted <b>, <strong>, or markdown bold.
+    text = re.sub(r"<(b|strong)\b[^>]*>", r"<\1><u>", text, flags=re.I)
+    text = re.sub(r"</(b|strong)>", r"</u></\1>", text, flags=re.I)
+    text = text.replace("<u><u>", "<u>").replace("</u></u>", "</u>")
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
