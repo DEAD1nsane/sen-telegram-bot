@@ -124,10 +124,6 @@ def get_memory_rich_message(text: str, menu_type: str = "main", memories: list[s
                 align="center",
             ),
             InputRichBlockButtons(
-                buttons=[RichMessageButton(text="➕ New Memory", callback_data="memory_add", style="success")],
-                align="center",
-            ),
-            InputRichBlockButtons(
                 buttons=[RichMessageButton(text="❌ Close", callback_data="memory_close", style="danger")],
                 align="center",
             ),
