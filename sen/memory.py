@@ -100,10 +100,15 @@ def get_memory_rich_message(text: str, menu_type: str = "main", memories: list[s
     if heading:
         blocks.append(InputRichBlockSectionHeading(text=html.unescape(heading.group(1)), size=2))
         rest = text[heading.end() :].strip()
-        if rest:
-            blocks.append(InputRichBlockParagraph(text=rich_text_from_markup(rest)))
     else:
-        blocks.append(InputRichBlockParagraph(text=rich_text_from_markup(text)))
+        rest = text.strip()
+    # One rich paragraph block per blank-line-separated chunk, so spacing
+    # (including the don't-reply warning) renders as real rich paragraphs
+    # on every menu screen, not literal newlines inside a single block.
+    for chunk in re.split(r"\n\s*\n", rest):
+        chunk = chunk.strip()
+        if chunk:
+            blocks.append(InputRichBlockParagraph(text=rich_text_from_markup(chunk)))
     if memories:
         blocks.append(
             InputRichBlockList(

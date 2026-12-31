@@ -1503,7 +1503,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         body = (
             "<b>Remove Memories</b>\n\nThere's nothing saved here to remove."
             if not memories
-            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as a new message in this chat.\n\n<b>⚠️ Don't reply directly to this menu.</b> Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
+            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as a new message in this chat. Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another.\n\n<b>⚠️ Don't reply directly to this menu.</b>"
         )
         await edit_memory_menu(bot, callback, body, "remove" if memories else "back_close", memories)
 
