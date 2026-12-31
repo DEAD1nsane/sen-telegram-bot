@@ -252,6 +252,20 @@ def is_music_request(prompt: str) -> bool:
     t = (prompt or "").strip()
     if not t or t.startswith("/"):
         return False
+    # Corrections about a previous fake-script reply and transcription
+    # requests about attached audio mention songs/scripts without asking
+    # to play anything: the media itself is the subject, so the music-link
+    # path must not hijack them into a YouTube pick (it once picked
+    # "The Script" for a "don't send back a script" correction).
+    strong_play = bool((_PLAY_RE.search(t) and _BY_ARTIST_RE.search(t)) or _DASH_ARTIST_RE.search(t))
+    if not strong_play and re.search(
+        r"\b(?:don'?t|do not)\s+(?:send|attach|include)\b"
+        r"|\b(?:no|without)\s+(?:the\s+)?(?:script|code)\b"
+        r"|\btranscri(?:be|ption)\b",
+        t,
+        re.I,
+    ):
+        return False
     if _MUSIC_NOUN_RE.search(t) or _STRONG_MUSIC_VERB_RE.search(t):
         return True
     if _PLAY_RE.search(t) and _BY_ARTIST_RE.search(t):
