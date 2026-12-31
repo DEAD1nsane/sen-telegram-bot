@@ -267,9 +267,7 @@ class RichHtmlSanitizerTest(unittest.TestCase):
 
     def test_collapsible_toggles_ship_closed(self):
         # Model kept adding <details open>, dumping sections expanded.
-        out = clean_ai_output(
-            "<details open><summary>Framework</summary>long content</details>"
-        )
+        out = clean_ai_output("<details open><summary>Framework</summary>long content</details>")
         self.assertIn("<details><summary>Framework</summary>", out)
         self.assertNotIn("open", out)
         out2 = sanitize_rich_html('<details open="open"><summary>X</summary>y</details>')
@@ -284,9 +282,7 @@ class RichHtmlSanitizerTest(unittest.TestCase):
         # inside code, shipping scripts with a bare undefined `name`.
         fenced = clean_ai_output('```python\nif __name__ == "__main__":\n    go()\n```')
         self.assertIn('if __name__ == "__main__":', fenced)
-        rich = clean_ai_output(
-            '<pre><code class="language-python">if __name__ == "__main__":</code></pre>'
-        )
+        rich = clean_ai_output('<pre><code class="language-python">if __name__ == "__main__":</code></pre>')
         self.assertIn('if __name__ == "__main__":', rich)
         inline = clean_ai_output("the guard is `__name__` here")
         self.assertIn("<code>__name__</code>", inline)

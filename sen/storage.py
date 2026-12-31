@@ -117,9 +117,7 @@ async def remember_document(chat_id: int, user_id: int, bot_message_id: int | No
     try:
         await redis_client.set(f"last_document:{chat_id}:{user_id}", encoded, ex=LAST_DOCUMENT_TTL)
         if bot_message_id:
-            await redis_client.set(
-                f"bot_document:{chat_id}:{bot_message_id}", encoded, ex=LAST_DOCUMENT_TTL
-            )
+            await redis_client.set(f"bot_document:{chat_id}:{bot_message_id}", encoded, ex=LAST_DOCUMENT_TTL)
     except Exception as e:
         print(f"Last-document write failure: {e}")
 

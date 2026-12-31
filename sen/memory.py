@@ -413,7 +413,6 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
     key = f"memory_list:{uid}"
     name = html.escape(get_user_display_name(message.from_user))
     added_count = 0
-    edited_num = 0
     removed_nums: list[int] = []
     if action == "add":
         single = re.sub(r"<[^>]+>", "", message.text.strip())[:200]
@@ -436,7 +435,6 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
             )
             return False
         idx = int(parts[0]) - 1
-        edited_num = int(parts[0])
         raw = await redis_client.lrange(key, 0, -1)
         if 0 <= idx < len(raw):
             await redis_client.lset(key, idx, re.sub(r"<[^>]+>", "", parts[1].strip())[:200])

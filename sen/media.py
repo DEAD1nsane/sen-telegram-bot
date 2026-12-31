@@ -149,9 +149,21 @@ def _collect_rich_media(
     if isinstance(obj, dict):
         block_type = str(obj.get("type", "") or "").lower()
     if block_type == "video":
-        _add(_media_tuple(getattr(obj, "video", obj.get("video") if isinstance(obj, dict) else None), "video/mp4", "Advanced editor video"))
+        _add(
+            _media_tuple(
+                getattr(obj, "video", obj.get("video") if isinstance(obj, dict) else None),
+                "video/mp4",
+                "Advanced editor video",
+            )
+        )
     elif block_type == "animation":
-        _add(_media_tuple(getattr(obj, "animation", obj.get("animation") if isinstance(obj, dict) else None), "video/mp4", "Advanced editor animation"))
+        _add(
+            _media_tuple(
+                getattr(obj, "animation", obj.get("animation") if isinstance(obj, dict) else None),
+                "video/mp4",
+                "Advanced editor animation",
+            )
+        )
     elif block_type == "photo":
         photos = getattr(obj, "photo", obj.get("photo") if isinstance(obj, dict) else None)
         if isinstance(photos, (list, tuple)):
@@ -163,11 +175,29 @@ def _collect_rich_media(
         else:
             _add(_media_tuple(photos, "image/jpeg", "Advanced editor photo"))
     elif block_type == "document":
-        _add(_media_tuple(getattr(obj, "document", obj.get("document") if isinstance(obj, dict) else None), "application/octet-stream", "Advanced editor document"))
+        _add(
+            _media_tuple(
+                getattr(obj, "document", obj.get("document") if isinstance(obj, dict) else None),
+                "application/octet-stream",
+                "Advanced editor document",
+            )
+        )
     elif block_type == "audio":
-        _add(_media_tuple(getattr(obj, "audio", obj.get("audio") if isinstance(obj, dict) else None), "audio/mpeg", "Advanced editor audio"))
+        _add(
+            _media_tuple(
+                getattr(obj, "audio", obj.get("audio") if isinstance(obj, dict) else None),
+                "audio/mpeg",
+                "Advanced editor audio",
+            )
+        )
     elif block_type == "voice_note":
-        _add(_media_tuple(getattr(obj, "voice_note", obj.get("voice_note") if isinstance(obj, dict) else None), "audio/ogg", "Advanced editor voice note"))
+        _add(
+            _media_tuple(
+                getattr(obj, "voice_note", obj.get("voice_note") if isinstance(obj, dict) else None),
+                "audio/ogg",
+                "Advanced editor voice note",
+            )
+        )
     for key, mime, description in (
         ("video", "video/mp4", "Advanced editor video"),
         ("animation", "video/mp4", "Advanced editor animation"),
@@ -838,7 +868,14 @@ def get_replied_media_list(message: Message) -> list[tuple]:
             return found
     video = getattr(replied, "video", None)
     if video:
-        return [(video.file_id, getattr(video, "mime_type", None) or "video/mp4", getattr(video, "file_size", None), "Replied-to video")]
+        return [
+            (
+                video.file_id,
+                getattr(video, "mime_type", None) or "video/mp4",
+                getattr(video, "file_size", None),
+                "Replied-to video",
+            )
+        ]
     video_note = getattr(replied, "video_note", None)
     if video_note:
         return [(video_note.file_id, "video/mp4", getattr(video_note, "file_size", None), "Replied-to video note")]
@@ -846,8 +883,12 @@ def get_replied_media_list(message: Message) -> list[tuple]:
     if document:
         mime = (getattr(document, "mime_type", None) or "").lower()
         name = (getattr(document, "file_name", None) or "").lower()
-        if mime.startswith("video/") or name.endswith((".mp4", ".mov", ".webm", ".avi", ".mkv", ".mpeg", ".mpg", ".wmv", ".3gp")):
-            return [(document.file_id, mime or "video/mp4", getattr(document, "file_size", None), "Replied-to video file")]
+        if mime.startswith("video/") or name.endswith(
+            (".mp4", ".mov", ".webm", ".avi", ".mkv", ".mpeg", ".mpg", ".wmv", ".3gp")
+        ):
+            return [
+                (document.file_id, mime or "video/mp4", getattr(document, "file_size", None), "Replied-to video file")
+            ]
     photo = getattr(replied, "photo", None)
     if photo:
         try:

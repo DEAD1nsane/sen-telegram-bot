@@ -313,31 +313,141 @@ def _weather_degrees_to_latex(text: str) -> str:
 #: Places whose customary temperature unit is Celsius. Anything not listed
 #: here — US locations and unknowns alike — defaults to Fahrenheit.
 _NON_US_WEATHER_MARKERS = (
-    "greenland", "nuuk", "canada", "canadian", "ontario", "quebec", "british columbia",
-    "alberta", "manitoba", "saskatchewan", "nova scotia", "new brunswick", "newfoundland",
-    "toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton", "winnipeg",
-    "mexico", "mexican", "mexico city",
-    "united kingdom", "britain", "england", "scotland", "wales", "northern ireland",
-    "ireland", "europe", "european", "france", "french", "germany", "german", "italy",
-    "italian", "spain", "spanish", "portugal", "netherlands", "dutch", "belgium",
-    "switzerland", "austria", "poland", "sweden", "norway", "denmark", "finland",
-    "iceland", "reykjavik", "greece", "turkey", "russia", "ukraine", "romania",
-    "bulgaria", "croatia", "serbia", "hungary", "czech", "slovakia",
-    "london", "paris", "berlin", "madrid", "rome",
-    "india", "china", "japan", "korea", "taiwan", "hong kong", "singapore", "malaysia",
-    "indonesia", "thailand", "vietnam", "philippines", "pakistan", "bangladesh",
-    "sri lanka", "nepal", "tokyo", "osaka", "seoul", "beijing", "shanghai", "delhi", "mumbai",
-    "australia", "new zealand", "sydney", "melbourne", "auckland", "fiji",
-    "south africa", "egypt", "nigeria", "kenya", "ethiopia", "morocco", "algeria",
-    "tunisia", "ghana", "cairo", "lagos", "nairobi", "johannesburg",
-    "israel", "saudi arabia", "united arab emirates", "qatar", "kuwait", "iraq", "iran",
-    "jordan", "lebanon", "dubai", "doha",
-    "brazil", "argentina", "chile", "peru", "colombia", "venezuela", "ecuador",
-    "bolivia", "paraguay", "uruguay", "buenos aires",
+    "greenland",
+    "nuuk",
+    "canada",
+    "canadian",
+    "ontario",
+    "quebec",
+    "british columbia",
+    "alberta",
+    "manitoba",
+    "saskatchewan",
+    "nova scotia",
+    "new brunswick",
+    "newfoundland",
+    "toronto",
+    "vancouver",
+    "montreal",
+    "ottawa",
+    "calgary",
+    "edmonton",
+    "winnipeg",
+    "mexico",
+    "mexican",
+    "mexico city",
+    "united kingdom",
+    "britain",
+    "england",
+    "scotland",
+    "wales",
+    "northern ireland",
+    "ireland",
+    "europe",
+    "european",
+    "france",
+    "french",
+    "germany",
+    "german",
+    "italy",
+    "italian",
+    "spain",
+    "spanish",
+    "portugal",
+    "netherlands",
+    "dutch",
+    "belgium",
+    "switzerland",
+    "austria",
+    "poland",
+    "sweden",
+    "norway",
+    "denmark",
+    "finland",
+    "iceland",
+    "reykjavik",
+    "greece",
+    "turkey",
+    "russia",
+    "ukraine",
+    "romania",
+    "bulgaria",
+    "croatia",
+    "serbia",
+    "hungary",
+    "czech",
+    "slovakia",
+    "london",
+    "paris",
+    "berlin",
+    "madrid",
+    "rome",
+    "india",
+    "china",
+    "japan",
+    "korea",
+    "taiwan",
+    "hong kong",
+    "singapore",
+    "malaysia",
+    "indonesia",
+    "thailand",
+    "vietnam",
+    "philippines",
+    "pakistan",
+    "bangladesh",
+    "sri lanka",
+    "nepal",
+    "tokyo",
+    "osaka",
+    "seoul",
+    "beijing",
+    "shanghai",
+    "delhi",
+    "mumbai",
+    "australia",
+    "new zealand",
+    "sydney",
+    "melbourne",
+    "auckland",
+    "fiji",
+    "south africa",
+    "egypt",
+    "nigeria",
+    "kenya",
+    "ethiopia",
+    "morocco",
+    "algeria",
+    "tunisia",
+    "ghana",
+    "cairo",
+    "lagos",
+    "nairobi",
+    "johannesburg",
+    "israel",
+    "saudi arabia",
+    "united arab emirates",
+    "qatar",
+    "kuwait",
+    "iraq",
+    "iran",
+    "jordan",
+    "lebanon",
+    "dubai",
+    "doha",
+    "brazil",
+    "argentina",
+    "chile",
+    "peru",
+    "colombia",
+    "venezuela",
+    "ecuador",
+    "bolivia",
+    "paraguay",
+    "uruguay",
+    "buenos aires",
 )
-_NON_US_WEATHER_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(m) for m in _NON_US_WEATHER_MARKERS) + r")\b", re.I
-)
+_NON_US_WEATHER_RE = re.compile(r"\b(?:" + "|".join(re.escape(m) for m in _NON_US_WEATHER_MARKERS) + r")\b", re.I)
 
 
 _US_TZ_RE = re.compile(
@@ -400,15 +510,9 @@ def _user_forced_unit(prompt: str, history: list[str], saved: list[str], current
         for sentence in re.split(r"(?<=[.!?])\s+", body):
             own = speaker.strip() == current_name
             mentions_asker = current_name in sentence
-            if own and (
-                _RESIDENCE_RE.search(sentence)
-                or _US_TZ_RE.search(sentence)
-                or _NON_US_TZ_RE.search(sentence)
-            ):
-                signal = _classify_unit_text(sentence)
-                if signal:
-                    return signal
-            elif mentions_asker and _RESIDENCE_RE.search(sentence):
+            if (
+                own and (_RESIDENCE_RE.search(sentence) or _US_TZ_RE.search(sentence) or _NON_US_TZ_RE.search(sentence))
+            ) or (mentions_asker and _RESIDENCE_RE.search(sentence)):
                 signal = _classify_unit_text(sentence)
                 if signal:
                     return signal
@@ -468,9 +572,7 @@ def _weather_search_query(prompt: str, history: list[str], saved: list[str], cur
             low = q.lower()
             break
     has_place = bool(
-        _US_PLACE_RE.search(q)
-        or _NON_US_WEATHER_RE.search(q)
-        or re.search(r"\bin\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?", q)
+        _US_PLACE_RE.search(q) or _NON_US_WEATHER_RE.search(q) or re.search(r"\bin\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?", q)
     )
     if not has_place:
         loc = _known_user_location(history, saved, current_name)
@@ -496,8 +598,7 @@ def _scope_history_for_current_user(history: list[str], current_name: str) -> li
         m = _BOT_TO_OTHER_RE.match(entry)
         if m and m.group(1).strip() != current_name:
             scoped.append(
-                f"Bot (to {m.group(1).strip()}): [reply addressed to {m.group(1).strip()}; "
-                f"wording omitted here]"
+                f"Bot (to {m.group(1).strip()}): [reply addressed to {m.group(1).strip()}; wording omitted here]"
             )
         else:
             scoped.append(entry)
@@ -1247,7 +1348,7 @@ def base_instructions(today: str) -> str:
         "Bold sparingly with <b></b>: bold only the direct answer or the one key term a reader must not miss, once — do not bold every name, place, date, or number that appears in a sentence. A person's name or title gets bold only when it IS the direct answer.\n"
         "For lists, emit real list markup: <ul><li>…</li></ul> or <ol><li>…</li></ol>, with one <li> per item inside a single list. Never fake list items by writing '1.' or '-' inside plain text.\n"
         'For code snippets: ALWAYS use <pre><code class="language-xxx">code</code></pre> where xxx is the language (python, javascript, html, css, bash, json, etc). The class attribute is required for syntax highlighting. Example: <pre><code class="language-python">print("hello")</code></pre>\n'
-        "Python code must actually run as written. The entry point is exactly if __name__ == \"__main__\": — double underscores on BOTH __name__ and __main__. NEVER write if name == \"main\": (bare name is undefined and raises NameError, so nothing runs). Before sending Python, mentally execute it top to bottom: every variable defined before use, every import used or dropped, and every condition you claim fires must actually be true (\"name\" == \"main\" is false). Joke, fake, or hacker-style scripts are only for when the user EXPLICITLY asks for a joke, fake, or demo script; then make them look real with staged [+] print lines and short time.sleep() pauses, but keep them valid, runnable, and harmless — prints and sleeps only, never real sockets, flooding, port scanning, or attacking anything. NEVER fake a real task with a staged script: if the user asks you to transcribe, describe, fetch, generate, or otherwise DO something, do that thing itself in your reply (give the actual transcript, the actual description) — a play-acting terminal script is never a substitute for doing the task.\n"
+        'Python code must actually run as written. The entry point is exactly if __name__ == "__main__": — double underscores on BOTH __name__ and __main__. NEVER write if name == "main": (bare name is undefined and raises NameError, so nothing runs). Before sending Python, mentally execute it top to bottom: every variable defined before use, every import used or dropped, and every condition you claim fires must actually be true ("name" == "main" is false). Joke, fake, or hacker-style scripts are only for when the user EXPLICITLY asks for a joke, fake, or demo script; then make them look real with staged [+] print lines and short time.sleep() pauses, but keep them valid, runnable, and harmless — prints and sleeps only, never real sockets, flooding, port scanning, or attacking anything. NEVER fake a real task with a staged script: if the user asks you to transcribe, describe, fetch, generate, or otherwise DO something, do that thing itself in your reply (give the actual transcript, the actual description) — a play-acting terminal script is never a substitute for doing the task.\n'
         "ASCII art: put it in ONE plain code block (<pre><code> with no language class) and nothing else unless the user asked for words too. Keep it SMALL enough for a phone: at most 44 characters wide and 26 lines tall, even if the user asks for huge or complicated — a smaller piece that reads clearly beats a giant blob. Draw the OUTLINE and a few inner details only, using characters like / \\ _ - | ( ) < > . ' and spaces; NEVER fill the shape solid with @, #, %, or any repeated character, and leave the inside mostly empty space. The silhouette must be recognizable as the subject at a glance: plan the outline first (head, body, limbs/features in proportion), keep left/right symmetry where the subject has it, align every line to the same visual grid, no blank lines inside the drawing, and no line longer than the widest outline line. Before sending, re-read it line by line as a picture: if it does not clearly look like the subject, simplify the subject and redraw smaller instead of sending a blob. Never attach a script or explanation to ASCII art unless asked.\n"
         "For mathematical answers: wrap standalone equations in $$...$$ and inline math in \\(...\\). Never output raw LaTeX without delimiters.\n"
         "When Web Search Context contains Image: URLs, put exactly one marker [ATTACH_SEARCH_IMAGE: URL] in your response if the image is genuinely useful. Never use this marker for non-search media.\n"
@@ -1488,8 +1589,7 @@ def _summary_coverage_footer(
     elif coverage_start is not None and coverage_start > now - SUMMARY_WINDOW_SECONDS + 60:
         start = datetime.fromtimestamp(coverage_start, ZoneInfo("America/Chicago"))
         notes.append(
-            f"Coverage actually starts {start.strftime('%A, %B %d at %I:%M %p %Z')} "
-            "— earlier logs were trimmed."
+            f"Coverage actually starts {start.strftime('%A, %B %d at %I:%M %p %Z')} — earlier logs were trimmed."
         )
     if trimmed:
         notes.append("The oldest entries were trimmed to fit.")
@@ -1827,7 +1927,6 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 print(f"/del target deletion error: {type(e).__name__}")
         print("[/del] executed")
 
-
     @router.message(Command("summary"))
     async def handle_summary(message: Message):
         """Detailed recap of the last 24 hours, in a closed toggle.
@@ -1845,7 +1944,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
             raw_legacy = await redis_client.lrange(chat_history_key(cid), 0, -1)
         except Exception as e:
             print(f"[summary] history read failed in chat {cid}: {type(e).__name__}: {e}")
-            await message.answer("Couldn't read the chat history just now — try again in a bit.", reply_to_message_id=reply_to)
+            await message.answer(
+                "Couldn't read the chat history just now — try again in a bit.", reply_to_message_id=reply_to
+            )
             return
         parsed_log = [parsed for raw in raw_log if (parsed := parse_summary_entry(raw)) is not None]
         legacy_entries = [x.decode() if isinstance(x, bytes) else str(x) for x in raw_legacy]
@@ -1857,9 +1958,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
             )
             return
         try:
-            claimed = await redis_client.set(
-                f"summary_cooldown:{cid}", "1", ex=SUMMARY_COOLDOWN_SECONDS, nx=True
-            )
+            claimed = await redis_client.set(f"summary_cooldown:{cid}", "1", ex=SUMMARY_COOLDOWN_SECONDS, nx=True)
         except Exception:
             claimed = True
         if not claimed:
@@ -1898,9 +1997,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
             if not re.sub(r"<[^>]+>", "", body).strip():
                 raise ValueError("empty summary body")
             wrapped = _wrap_summary_toggle(body, footer)
-            await send_ai_response(
-                bot, cid, mid, wrapped, is_private, getattr(message, "message_thread_id", None)
-            )
+            await send_ai_response(bot, cid, mid, wrapped, is_private, getattr(message, "message_thread_id", None))
         except Exception as e:
             print(f"[summary] generation failed in chat {cid}: {type(e).__name__}: {str(e)[:120]}")
             await message.answer(
@@ -2004,7 +2101,13 @@ def register_handlers(router: Router, bot: Bot) -> None:
         replied_video = bool(replied_video_media)
         replied_document = get_replied_document(message)
         has_media_input = bool(
-            message.photo or message.voice or message.video or message.video_note or message.document or replied_video or replied_document
+            message.photo
+            or message.voice
+            or message.video
+            or message.video_note
+            or message.document
+            or replied_video
+            or replied_document
         )
 
         # Keyword audio: fires after keyword is said 5 times in a chat
@@ -2038,9 +2141,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 return
         elif message.video is not None:
             if not (tagged or reply_to_bot or is_private):
-                await _record_history_entry(
-                    message.chat.id, f"{get_user_display_name(message.from_user)}: [video]"
-                )
+                await _record_history_entry(message.chat.id, f"{get_user_display_name(message.from_user)}: [video]")
                 return
         elif message.video_note is not None:
             if not (tagged or reply_to_bot or is_private):
@@ -2254,9 +2355,13 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 album_caption = get_cached_album_caption(message.chat.id, replied_msg.media_group_id)
                 if album_caption and album_caption not in replied_context:
                     replied_context = (
-                        f"{replied_context}\n[Album caption: {album_caption}]" if replied_context else f"[Album caption: {album_caption}]"
+                        f"{replied_context}\n[Album caption: {album_caption}]"
+                        if replied_context
+                        else f"[Album caption: {album_caption}]"
                     )
-            elif len(replied_media_list) > 1 and all((mime or "").startswith("image/") for _fid, mime, _sz, _desc in replied_media_list):
+            elif len(replied_media_list) > 1 and all(
+                (mime or "").startswith("image/") for _fid, mime, _sz, _desc in replied_media_list
+            ):
                 # Rich post: every photo block on the replied-to message.
                 parts: list[tuple[bytes, str]] = []
                 for file_id, mime, size, _description in replied_media_list:
@@ -2330,9 +2435,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 if document_size <= TELEGRAM_DOWNLOAD_MAX_BYTES:
                     data = await download_telegram_media(bot, recalled_document.file_id)
                     if data:
-                        media_bytes, media_mime, media_description = prepare_document(
-                            recalled_document, data
-                        )
+                        media_bytes, media_mime, media_description = prepare_document(recalled_document, data)
                         if media_bytes:
                             is_document = True
                             active_document = recalled_document
@@ -2355,10 +2458,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         uploaded_gemini_file = None
         try:
             saved = await get_memories(str(uid), temp_forget)
-            print(
-                f"[DEBUG] memory_persona: user={current_name} saved_count={len(saved)} "
-                f"temp_forget={temp_forget}"
-            )
+            print(f"[DEBUG] memory_persona: user={current_name} saved_count={len(saved)} temp_forget={temp_forget}")
             history_key = chat_history_key(cid)
             # Temp-forget drops only the /memories persona for this one
             # reply; conversation history stays fully in context.
@@ -2611,8 +2711,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     f"\nMemory directives for {current_name} ONLY (apply them only when replying to "
                     f"{current_name}; never apply them to other participants). These are "
                     f"{current_name}'s own directives — apply any persona or voice they set fully "
-                    f"in this reply to {current_name}:\n"
-                    + "\n".join(f"- {x}" for x in saved)
+                    f"in this reply to {current_name}:\n" + "\n".join(f"- {x}" for x in saved)
                 )
             elif temp_forget:
                 instructions += (
@@ -2695,7 +2794,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 contents = [uploaded_gemini_file, final_prompt]
             elif media_bytes:
                 if media_parts_data:
-                    contents = [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in media_parts_data] + [final_prompt]
+                    contents = [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in media_parts_data] + [
+                        final_prompt
+                    ]
                 else:
                     media_part = types.Part.from_bytes(data=media_bytes, mime_type=media_mime)
                     contents = [media_part, final_prompt]
@@ -2783,13 +2884,9 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     html.unescape(strip_send_markers(re.sub(r"<[^>]+>", "", response_text))).strip()
                     or "I didn't receive a response."
                 )
-                sent_message = await message.answer(
-                    fallback, reply_to_message_id=None if is_private else mid
-                )
+                sent_message = await message.answer(fallback, reply_to_message_id=None if is_private else mid)
             if active_document is not None:
-                await remember_document(
-                    cid, uid, getattr(sent_message, "message_id", None), active_document
-                )
+                await remember_document(cid, uid, getattr(sent_message, "message_id", None), active_document)
 
             clean_history = html.unescape(strip_send_markers(re.sub(r"<[^>]+>", "", response_text))).strip()
             await _record_history_entry(
