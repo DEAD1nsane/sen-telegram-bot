@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING
 from aiogram.types import (
     CallbackQuery,
     EphemeralMessageParameters,
+    InputRichBlockBlockQuotation,
     InputRichBlockButtons,
+    InputRichBlockDivider,
     InputRichBlockList,
     InputRichBlockListItem,
     InputRichBlockParagraph,
@@ -102,14 +104,27 @@ def get_memory_rich_message(text: str, menu_type: str = "main", memories: list[s
         rest = text[heading.end() :].strip()
     else:
         rest = text.strip()
-    # One rich paragraph block per blank-line-separated chunk, so spacing
-    # (including the don't-reply warning) renders as real rich paragraphs
-    # on every menu screen, not literal newlines inside a single block.
+    # Instructions are quoted as one blockquote block; ⚠️ warning chunks
+    # follow it as their own paragraphs, then a divider separates the
+    # instructions from the numbered memory list below.
+    instruction_chunks: list[str] = []
+    warning_chunks: list[str] = []
     for chunk in re.split(r"\n\s*\n", rest):
         chunk = chunk.strip()
-        if chunk:
-            blocks.append(InputRichBlockParagraph(text=rich_text_from_markup(chunk)))
+        if not chunk:
+            continue
+        plain = re.sub(r"</?[bi]>", "", chunk, flags=re.I).strip()
+        (warning_chunks if plain.startswith("⚠️") else instruction_chunks).append(chunk)
+    if instruction_chunks:
+        blocks.append(
+            InputRichBlockBlockQuotation(
+                blocks=[InputRichBlockParagraph(text=rich_text_from_markup(c)) for c in instruction_chunks]
+            )
+        )
+    for chunk in warning_chunks:
+        blocks.append(InputRichBlockParagraph(text=rich_text_from_markup(chunk)))
     if memories:
+        blocks.append(InputRichBlockDivider())
         blocks.append(
             InputRichBlockList(
                 items=[
