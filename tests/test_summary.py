@@ -12,6 +12,7 @@ Run with: python -m unittest discover -s tests -t .
 
 import os
 import unittest
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -25,6 +26,7 @@ from sen.handlers import (  # noqa: E402
     _bold_summary_names,
     _build_summary_prompt,
     _claim_summary_post,
+    _claim_summary_request,
     _handle_summary_post_callback,
     _last_summary_entries,
     _parse_summary_post_callback,
@@ -33,6 +35,7 @@ from sen.handlers import (  # noqa: E402
     _store_summary_post,
     _strip_summary_mentions,
     _summary_post_callback_data,
+    _summary_message_age_seconds,
     _summary_rich_message,
     _summary_speaker_names,
     _wrap_summary_toggle,
@@ -451,6 +454,39 @@ class EphemeralSummaryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(button.text, "📢 Post to group")
         self.assertEqual(button.callback_data, "summary_post:42:0123456789abcdef")
         self.assertEqual(fallback["ephemeral_message_parameters"].receiver_user_id, 42)
+
+    async def test_ephemeral_fallback_drops_reply_anchor(self):
+        # A stale/redelivered command's ephemeral reply target is gone;
+        # the fallback must not retry replying to it.
+        bot = FakeBot(fail_first_rich=True)
+        await _send_ephemeral_summary(bot, -1001, 42, WRAPPED, "0123456789abcdef", source_ephemeral_id=777)
+        self.assertEqual(bot.rich_calls[0]["reply_parameters"].ephemeral_message_id, 777)
+        self.assertNotIn("reply_parameters", bot.rich_calls[1])
+        self.assertEqual(bot.rich_calls[1]["ephemeral_message_parameters"].receiver_user_id, 42)
+
+    def test_summary_message_age(self):
+        now = datetime(2026, 12, 31, 16, 43, tzinfo=UTC)
+        fresh = SimpleNamespace(date=now - timedelta(seconds=20))
+        stale = SimpleNamespace(date=now - timedelta(hours=1))
+        self.assertEqual(_summary_message_age_seconds(fresh, now), 20)
+        self.assertEqual(_summary_message_age_seconds(stale, now), 3600)
+        self.assertIsNone(_summary_message_age_seconds(SimpleNamespace(date=None), now))
+
+    async def test_summary_request_claimed_once(self):
+        fake = FakeRedis()
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-1001),
+            from_user=SimpleNamespace(id=42),
+            message_id=10,
+            ephemeral_message_id=777,
+        )
+        with mock.patch.object(handlers_module, "redis_client", fake):
+            self.assertTrue(await _claim_summary_request(message))
+            # Same update redelivered: dropped.
+            self.assertFalse(await _claim_summary_request(message))
+            # A genuinely new command still runs.
+            message.ephemeral_message_id = 778
+            self.assertTrue(await _claim_summary_request(message))
 
     async def test_notice_ephemeral_in_group_plain_in_private(self):
         bot = FakeBot()

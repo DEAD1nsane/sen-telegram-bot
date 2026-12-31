@@ -1562,6 +1562,42 @@ async def generate_gemini_response(contents, config, max_attempts: int = 4):
 
 SUMMARY_TITLE = "Detailed Chat Summary (Last 60 Messages)"
 SUMMARY_COOLDOWN_SECONDS = 30
+# A /summary update older than this is a stale redelivery, not a fresh
+# ask: drop it silently instead of surprising the requester with a
+# summary (or an error) they did not just ask for.
+SUMMARY_MAX_AGE_SECONDS = 300
+SUMMARY_SEEN_TTL_SECONDS = 60 * 60
+
+
+def _summary_message_age_seconds(message: Message, now: datetime | None = None) -> float | None:
+    """Age of the command message in seconds, or None if undated."""
+    sent = getattr(message, "date", None)
+    if not isinstance(sent, datetime):
+        return None
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=UTC)
+    return ((now or datetime.now(UTC)) - sent).total_seconds()
+
+
+async def _claim_summary_request(message: Message) -> bool:
+    """Claim this exact command message once, so a Telegram webhook
+    retry of the same update cannot run /summary a second time.
+
+    Fails open when Redis is unreachable: a duplicate summary beats a
+    dead command.
+    """
+    uid = message.from_user.id if message.from_user else 0
+    marker = getattr(message, "ephemeral_message_id", None) or message.message_id
+    try:
+        claimed = await redis_client.set(
+            f"summary_seen:{message.chat.id}:{uid}:{marker}",
+            "1",
+            ex=SUMMARY_SEEN_TTL_SECONDS,
+            nx=True,
+        )
+    except Exception:
+        return True
+    return bool(claimed)
 
 
 def _last_summary_entries(entries: list[str]) -> list[str]:
@@ -2202,13 +2238,17 @@ async def _send_ephemeral_summary(
     except Exception as e:
         # Fall back to the HTML toggle plus a standard inline keyboard,
         # still ephemeral; the same callback publishes the stored HTML.
+        # Drop the reply anchor: if the ephemeral command message is
+        # gone (stale or redelivered update), replying to it is what
+        # failed, and retrying with it would fail the same way.
         print(f"[summary] ephemeral blocks send failed in chat {chat_id}: {type(e).__name__}: {e}")
+        fallback_kwargs = {k: v for k, v in kwargs.items() if k != "reply_parameters"}
         return await bot.send_rich_message(
             rich_message=InputRichMessage(html=sanitize_rich_html(wrapped_html)),
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[[InlineKeyboardButton(text="📢 Post to group", callback_data=callback_data)]]
             ),
-            **kwargs,
+            **fallback_kwargs,
         )
 
 
@@ -2537,6 +2577,21 @@ def register_handlers(router: Router, bot: Bot) -> None:
         is_private = message.chat.type == "private"
         is_group = message.chat.type in {"group", "supergroup"}
         ephemeral = is_group and uid is not None
+        age = _summary_message_age_seconds(message)
+        print(
+            f"[summary] request chat={cid} user={uid} msg={mid} "
+            f"ephemeral_id={getattr(message, 'ephemeral_message_id', None)} age={age}"
+        )
+        # Stale or duplicate deliveries (Telegram webhook retries, a
+        # queued update landing long after the command was sent) must
+        # not run: the requester did not just ask, and the ephemeral
+        # reply target is long gone, so it would only error at them.
+        if age is not None and age > SUMMARY_MAX_AGE_SECONDS:
+            print(f"[summary] dropping stale request in chat {cid}: age {age:.0f}s")
+            return
+        if not await _claim_summary_request(message):
+            print(f"[summary] dropping duplicate request in chat {cid} msg={mid}")
+            return
         try:
             raw_history = await redis_client.lrange(chat_history_key(cid), -HISTORY_MAX_ENTRIES, -1)
         except Exception as e:
