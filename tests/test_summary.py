@@ -24,6 +24,8 @@ from sen.handlers import (  # noqa: E402
     _strip_summary_mentions,
     _summary_speaker_names,
     _wrap_summary_toggle,
+    clean_ai_output,
+    sanitize_rich_html,
 )
 
 
@@ -57,6 +59,7 @@ class SummaryPromptTest(unittest.TestCase):
         self.assertIn("Name people only when who did it actually matters", prompt)
         self.assertIn("Paraphrase instead of quoting exactly", prompt)
         self.assertIn("never @username", prompt)
+        self.assertIn("no t.me or tg:// links", prompt)
         self.assertIn("Bold every person name", prompt)
         self.assertIn("<b>Name</b>", prompt)
         self.assertIn("EXACTLY", prompt)
@@ -97,6 +100,39 @@ class MentionStripTest(unittest.TestCase):
         self.assertIn("Cannabis has a birthday", out)
         self.assertNotIn("@MrCuntosaurus", out)
         self.assertNotIn("tg://", out)
+
+    def test_every_user_link_form_becomes_plain_name_text(self):
+        # The live bug: a t.me profile link survived stripping and shipped
+        # as an underlined tag ("echebases", not bold). Every form that
+        # can tag a person must collapse to plain label text.
+        forms = [
+            '<a href="https://t.me/echebases">echebases</a>',
+            '<a href="https://telegram.me/echebases">echebases</a>',
+            "<a href='tg://resolve?domain=echebases'>echebases</a>",
+            "<a href=tg://user?id=123456>echebases</a>",
+            '<a href="https://t.me/echebases">@echebases</a>',
+            "[echebases](https://t.me/echebases)",
+            "[echebases](tg://resolve?domain=echebases)",
+            "[echebases](t.me/echebases)",
+            "https://t.me/echebases",
+            "t.me/echebases",
+            "tg://resolve?domain=echebases",
+            "<https://t.me/echebases>",
+            "<u>echebases</u>",
+            "@echebases",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                out = _strip_summary_mentions(f"verify that {form} had not been tagged")
+                self.assertEqual(out, "verify that echebases had not been tagged")
+                self.assertNotIn("<a", out)
+                self.assertNotIn("t.me", out)
+                self.assertNotIn("tg://", out)
+                self.assertNotIn("@echebases", out)
+
+    def test_ordinary_links_unwrap_to_their_label(self):
+        body = 'see <a href="https://example.com/x">the article</a> and [the notes](https://example.com/y)'
+        self.assertEqual(_strip_summary_mentions(body), "see the article and the notes")
 
     def test_emails_urls_and_code_are_left_alone(self):
         body = "mail a@b.com, see https://example.com/@someone, run <code>@decorator</code>"
@@ -192,6 +228,53 @@ class WrapToggleTest(unittest.TestCase):
         self.assertNotIn("trimmed", out)
         self.assertNotIn("coverage", out.lower())
         self.assertNotIn("24 hours", out)
+
+    def test_tagged_username_becomes_bold_display_name_never_a_tag(self):
+        # Exact live sentence, every tagging form the model might emit:
+        # the username maps back to the known speaker's display name,
+        # bold (the sanitizer adds underline at send), with no link,
+        # no @, and no leftover username text.
+        forms = [
+            "@echebases",
+            '<a href="https://t.me/echebases">echebases</a>',
+            "[echebases](https://t.me/echebases)",
+            '<a href="tg://resolve?domain=echebases">echebases</a>',
+            "[echebases](tg://resolve?domain=echebases)",
+            '<a href="tg://user?id=123456">echebases</a>',
+            "https://t.me/echebases",
+            "<u>echebases</u>",
+            "<b>echebases</b>",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                body = f"<ul><li>verify that {form} had not been tagged previously in the chat</li></ul>"
+                out = _wrap_summary_toggle(body, ["Echebase | Temporary"])
+                self.assertIn("<b>Echebase | Temporary</b> had not been tagged", out)
+                self.assertNotIn("echebases", out)
+                self.assertNotIn("<a", out)
+                self.assertNotIn("t.me", out)
+                self.assertNotIn("tg://", out)
+                self.assertNotIn("@", out)
+
+    def test_unknown_tagged_username_is_plain_bold_text(self):
+        out = _wrap_summary_toggle(
+            '<ul><li><a href="https://t.me/unknownperson">unknownperson</a> was absent; @someoneelse too.</li></ul>',
+            ["Cannabis"],
+        )
+        self.assertIn("<b>unknownperson</b> was absent", out)
+        self.assertIn("<b>someoneelse</b> too", out)
+        self.assertNotIn("<a", out)
+        self.assertNotIn("@", out)
+
+    def test_full_pipeline_ships_no_tag_entity(self):
+        # clean_ai_output runs before the wrap in the live handler and
+        # turns markdown t.me links into <a> tags; sanitize_rich_html
+        # runs again at send. The shipped HTML must contain no link.
+        body = clean_ai_output("- verify that [echebases](https://t.me/echebases) had not been tagged")
+        out = sanitize_rich_html(_wrap_summary_toggle(body, ["Echebase | Temporary"]))
+        self.assertIn("<b><u>Echebase | Temporary</u></b> had not been tagged", out)
+        self.assertNotIn("<a", out)
+        self.assertNotIn("echebases", out)
 
     def test_model_title_and_nested_toggle_are_stripped(self):
         body = (
