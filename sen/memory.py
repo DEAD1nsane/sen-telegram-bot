@@ -384,6 +384,12 @@ async def process_memory_text(message, action: str, temp_forget: bool = False, b
 
     if not message.text or message.text.startswith("/"):
         return False
+    # Guard: memory submissions must be plain new messages. A reply to
+    # ANY message (the memories menu or someone else's chat message) is
+    # not consumed while an add/edit/remove flow is pending — let it fall
+    # through to normal conversation handling instead of swallowing it.
+    if getattr(message, "reply_to_message", None) is not None:
+        return False
     uid = message.from_user.id
     cid = message.chat.id
     if bot is None:

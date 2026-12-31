@@ -1473,7 +1473,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nMemories are added one at a time — tap <b>New Memory</b> again when you want to add another.",
+            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nMemories are added one at a time — tap <b>New Memory</b> again when you want to add another. Please send it as a new message in this chat — don't reply directly to this menu.",
             "back_close",
         )
 
@@ -1487,7 +1487,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         body = (
             "<b>Edit a Memory</b>\n\nThere aren't any saved memories to edit yet."
             if not memories
-            else "<b>Edit a Memory</b>\n\nSend the memory number followed by the replacement text.\n\nExample: <code>2 My new instruction</code>"
+            else "<b>Edit a Memory</b>\n\nSend the memory number followed by the replacement text as a new message in this chat — please don't reply directly to this menu.\n\nExample: <code>2 My new instruction</code>"
         )
         await edit_memory_menu(bot, callback, body, "back_close", memories)
 
@@ -1501,7 +1501,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         body = (
             "<b>Remove Memories</b>\n\nThere's nothing saved here to remove."
             if not memories
-            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as your next message in this chat. Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
+            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as a new message in this chat — please don't reply directly to this menu. Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
         )
         await edit_memory_menu(bot, callback, body, "remove" if memories else "back_close", memories)
 
