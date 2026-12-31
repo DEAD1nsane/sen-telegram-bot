@@ -1653,10 +1653,12 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 )
                 try:
                     if message.chat.type in {"group", "supergroup"}:
+                        # No reply anchor: replying to the ephemeral menu id
+                        # is rejected (REPLY_TO_INVALID in logs). A standalone
+                        # ephemeral message to the receiver works.
                         await bot.send_message(
                             chat_id=message.chat.id,
                             text=guidance,
-                            reply_parameters=ReplyParameters(ephemeral_message_id=_menu_mid),
                             ephemeral_message_parameters=EphemeralMessageParameters(
                                 receiver_user_id=message.from_user.id
                             ),
