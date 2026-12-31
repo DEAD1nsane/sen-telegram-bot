@@ -1524,6 +1524,21 @@ def register_handlers(router: Router, bot: Bot) -> None:
             return
         uid, cid = callback.from_user.id, callback.message.chat.id
         await redis_client.delete(f"memory_list:{uid}", chat_history_key(cid), interaction_key(cid, uid))
+        if cid != uid:
+            try:
+                from aiogram.types import InputRichBlockParagraph, RichTextBold, RichTextSubscript
+
+                name = html.escape(get_user_display_name(callback.from_user))
+                rich = InputRichMessage(
+                    blocks=[
+                        InputRichBlockParagraph(
+                            text=[RichTextBold(text=[RichTextSubscript(text=f"🧹 {name} cleared all memories!")])]
+                        )
+                    ]
+                )
+                await bot.send_rich_message(chat_id=cid, rich_message=rich)
+            except Exception as e:
+                print(f"Clear-all announcement failed: {type(e).__name__}: {e}")
         await callback.answer("All saved memory has been cleared.", show_alert=True)
         await edit_memory_menu(
             bot,
