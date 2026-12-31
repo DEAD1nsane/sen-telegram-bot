@@ -13,6 +13,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import (
     CallbackQuery,
+    EphemeralMessageParameters,
     InputRichMessage,
     LinkPreviewOptions,
     Message,
@@ -1646,10 +1647,24 @@ def register_handlers(router: Router, bot: Bot) -> None:
             _menu_mid = await get_menu_identity(message.chat.id, message.from_user.id)
             _replied_mid = getattr(_replied, "ephemeral_message_id", None) or _replied.message_id
             if _menu_mid is not None and _replied_mid == _menu_mid:
-                await message.answer(
+                guidance = (
                     "Don't reply directly to the memories menu — tap New Memory, Edit, or Remove "
                     "there, then send your text as a new plain message in this chat."
                 )
+                try:
+                    if message.chat.type in {"group", "supergroup"}:
+                        await bot.send_message(
+                            chat_id=message.chat.id,
+                            text=guidance,
+                            reply_parameters=ReplyParameters(ephemeral_message_id=_menu_mid),
+                            ephemeral_message_parameters=EphemeralMessageParameters(
+                                receiver_user_id=message.from_user.id
+                            ),
+                        )
+                    else:
+                        await message.answer(guidance)
+                except Exception as e:
+                    print(f"[guard] guidance failed: {type(e).__name__}: {e}")
                 return
 
         text = message.text or message.caption or ""
