@@ -77,6 +77,7 @@ from .storage import (
     fetch_last_document,
     get_interaction,
     get_memories,
+    get_menu_identity,
     remember_document,
     set_interaction,
 )
@@ -1396,7 +1397,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await clear_interaction(cid, uid)
         await clear_menu_identity(cid, uid)
         name = html.escape(get_user_display_name(message.from_user))
-        text = f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you."
+        text = f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message."
         if message.chat.type in {"group", "supergroup"}:
             if incoming is None:
                 return
@@ -1557,7 +1558,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you.",
+            f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message.",
             "main",
         )
 
@@ -1637,6 +1638,19 @@ def register_handlers(router: Router, bot: Bot) -> None:
             and await process_memory_text(message, action, temp_forget, bot)
         ):
             return
+        # Direct replies to a memories menu message (initial /memories
+        # screen or any sub-screen) are neither submissions nor chat:
+        # guide the user instead of answering conversationally.
+        _replied = message.reply_to_message
+        if _replied is not None and message.from_user:
+            _menu_mid = await get_menu_identity(message.chat.id, message.from_user.id)
+            _replied_mid = getattr(_replied, "ephemeral_message_id", None) or _replied.message_id
+            if _menu_mid is not None and _replied_mid == _menu_mid:
+                await message.answer(
+                    "Don't reply directly to the memories menu — tap New Memory, Edit, or Remove "
+                    "there, then send your text as a new plain message in this chat."
+                )
+                return
 
         text = message.text or message.caption or ""
         text_no_html = re.sub(r"<[^>]+>", "", text)
