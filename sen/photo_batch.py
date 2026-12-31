@@ -42,6 +42,7 @@ from aiogram.types import InputRichMessage, Message, ReplyParameters
 
 from . import config as _cfg
 from .media import download_telegram_media, is_readable_document, prepare_document
+from .storage import record_summary_entries
 
 # ---------------------------------------------------------------------------
 # Tunables
@@ -563,13 +564,15 @@ async def _process_batch(
     # Batch turns bypass the conversation handler's history; record the
     # summary in the chat's shared thread so follow-ups ("what did you
     # see?", "detail the second one") have something to refer to.
+    joined = "; ".join(f"{label}: {summary}" for label, summary in entries)
+    history_entry = f"Bot: [summarized {total} {kind}(s)] {joined}"[:2000]
     try:
         key = _cfg.chat_history_key(chat_id)
-        joined = "; ".join(f"{label}: {summary}" for label, summary in entries)
-        await _cfg.redis_client.rpush(key, f"Bot: [summarized {total} {kind}(s)] {joined}"[:2000])
+        await _cfg.redis_client.rpush(key, history_entry)
         await _cfg.redis_client.ltrim(key, -_cfg.HISTORY_MAX_ENTRIES, -1)
     except Exception as e:
         print(f"[batch] history record failed in chat {chat_id}: {type(e).__name__}: {e}")
+    await record_summary_entries(chat_id, [history_entry])
 
     # ---- Rich delivery: the status message becomes the whole summary ----
     if status_id is not None and status_rich:

@@ -45,14 +45,17 @@ async def configure_commands() -> None:
 
     group = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
+        BotCommand(command="summary", description="Summarize the last 24 hours"),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
     ]
     private = [
         BotCommand(command="memories", description="Manage your instructed memories"),
+        BotCommand(command="summary", description="Summarize the last 24 hours"),
         BotCommand(command="del", description="Delete a bot message"),
     ]
     admin = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
+        BotCommand(command="summary", description="Summarize the last 24 hours"),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
     ]
     try:
@@ -61,7 +64,7 @@ async def configure_commands() -> None:
         print(f"Could not set administrator command scope: {e}")
     await bot.set_my_commands(group, scope=BotCommandScopeAllGroupChats())
     await bot.set_my_commands(private, scope=BotCommandScopeAllPrivateChats())
-    print("Configured group commands: /memories=ephemeral /del=ephemeral")
+    print("Configured group commands: /memories=ephemeral /summary=public /del=ephemeral")
     try:
         g = await bot.get_my_commands(scope=BotCommandScopeAllGroupChats())
         print("Telegram group commands: " + str([(x.command, getattr(x, "is_ephemeral", None)) for x in g]))
