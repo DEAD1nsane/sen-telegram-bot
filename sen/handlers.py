@@ -1398,7 +1398,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await clear_interaction(cid, uid)
         await clear_menu_identity(cid, uid)
         name = html.escape(get_user_display_name(message.from_user))
-        text = f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message."
+        text = f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. <b>⚠️ Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message.</b>"
         if message.chat.type in {"group", "supergroup"}:
             if incoming is None:
                 return
@@ -1475,7 +1475,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nMemories are added one at a time — tap <b>New Memory</b> again when you want to add another. Please send it as a new message in this chat — don't reply directly to this menu.",
+            "<b>Add a Memory</b>\n\nSend the memory as your next message in this chat and TGB will save it privately to your account — it only affects how TGB responds to you, in any chat, and never applies to anyone else. For a persona or voice, write it as an instruction — for example: <code>Talk to me in slang and refer to me in third person</code>.\n\nMemories are added one at a time — tap <b>New Memory</b> again when you want to add another. <b>⚠️ Send it as a new plain message in this chat — don't reply directly to this menu.</b>",
             "back_close",
         )
 
@@ -1489,7 +1489,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         body = (
             "<b>Edit a Memory</b>\n\nThere aren't any saved memories to edit yet."
             if not memories
-            else "<b>Edit a Memory</b>\n\nSend the memory number followed by the replacement text as a new message in this chat — please don't reply directly to this menu.\n\nExample: <code>2 My new instruction</code>"
+            else "<b>Edit a Memory</b>\n\nSend the memory number followed by the replacement text as a new message in this chat. <b>⚠️ Don't reply directly to this menu.</b>\n\nExample: <code>2 My new instruction</code>"
         )
         await edit_memory_menu(bot, callback, body, "back_close", memories)
 
@@ -1503,7 +1503,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         body = (
             "<b>Remove Memories</b>\n\nThere's nothing saved here to remove."
             if not memories
-            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as a new message in this chat — please don't reply directly to this menu. Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
+            else "<b>Remove Memories</b>\n\nSend the number of the memory to remove as a new message in this chat. <b>⚠️ Don't reply directly to this menu.</b> Memories are removed one at a time — tap <b>Remove</b> again when you want to remove another."
         )
         await edit_memory_menu(bot, callback, body, "remove" if memories else "back_close", memories)
 
@@ -1559,7 +1559,7 @@ def register_handlers(router: Router, bot: Bot) -> None:
         await edit_memory_menu(
             bot,
             callback,
-            f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message.",
+            f"<b>Memory Center</b>\n\nWelcome, {name}.\n\nKeep track of the details and instructions you've asked TGB to remember. Changes here affect how TGB responds to you. <b>⚠️ Please don't reply directly to this menu — use the buttons, then send your memory text as a new plain message.</b>",
             "main",
         )
 
