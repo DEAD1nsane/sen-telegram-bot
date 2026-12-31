@@ -417,6 +417,63 @@ def _user_forced_unit(prompt: str, history: list[str], saved: list[str], current
 _BOT_TO_OTHER_RE = re.compile(r"^Bot \(to ([^)]+)\):\s?(.*)$", re.S)
 
 
+_WEATHER_SOURCE_TERMS = (
+    ("google", "google weather"),
+    ("weather underground", "wunderground weather underground"),
+    ("wunderground", "wunderground weather underground"),
+    ("accuweather", "accuweather"),
+    ("weather.com", "weather.com"),
+    ("noaa", "noaa"),
+    ("national weather service", "nws national weather service"),
+    ("apple weather", "apple weather"),
+)
+
+
+def _known_user_location(history: list[str], saved: list[str], current_name: str) -> str:
+    """Place name from the asker's saved memories / residence statements."""
+    for text in saved or []:
+        m = _US_PLACE_RE.search(text) or _NON_US_WEATHER_RE.search(text)
+        if m:
+            return m.group(0)
+    for entry in reversed(history or []):
+        speaker, _sep, body = entry.partition(":")
+        if speaker.strip() != current_name:
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", body):
+            if _RESIDENCE_RE.search(sentence):
+                m = _US_PLACE_RE.search(sentence) or _NON_US_WEATHER_RE.search(sentence)
+                if m:
+                    return m.group(0)
+    return ""
+
+
+def _weather_search_query(prompt: str, history: list[str], saved: list[str], current_name: str) -> str:
+    """Search query for a weather prompt: named source + known location.
+
+    A bare "today's weather" otherwise searches with no place at all and
+    the results drift to wherever the search backend defaults — that is
+    how Minneapolis came back 14°F off. If the prompt names a source
+    (Google, AccuWeather, ...), include it so results come from there.
+    """
+    q = (prompt or "").strip()
+    low = q.lower()
+    for name, terms in _WEATHER_SOURCE_TERMS:
+        if name in low and terms.split()[0] not in low:
+            q = f"{q} {terms}"
+            low = q.lower()
+            break
+    has_place = bool(
+        _US_PLACE_RE.search(q)
+        or _NON_US_WEATHER_RE.search(q)
+        or re.search(r"\bin\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?", q)
+    )
+    if not has_place:
+        loc = _known_user_location(history, saved, current_name)
+        if loc:
+            q = f"{loc} {q}"
+    return q
+
+
 def _scope_history_for_current_user(history: list[str], current_name: str) -> list[str]:
     """Hide bodies of bot replies addressed to other participants.
 
@@ -2082,6 +2139,8 @@ def register_handlers(router: Router, bot: Bot) -> None:
             search_query = normalize_search_query(prompt)
             if is_music_request(prompt):
                 search_query = music_search_query(prompt)
+            elif re.search(r"\b(?:weather|forecast|temperature)\b", prompt or "", re.I):
+                search_query = _weather_search_query(search_query, history, saved, current_name)
             search_context = ""
             if use_search and not is_music_request(prompt) and bare_sources_request(prompt):
                 # "Provide sources" / "sources for the rates there" — the topic
@@ -2354,7 +2413,13 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     "user gets °F even when asking about the Netherlands); do not use the queried "
                     "place's unit. If the asker's timezone is unknown, default to °F. Other weather "
                     "values (wind, humidity, pressure, precipitation) "
-                    "stay plain."
+                    "stay plain. Label current/high/low exactly as the source states them — never swap "
+                    "or invent them. If the user asks where the numbers came from, challenges them, or "
+                    "names a source to use (Google, AccuWeather, NWS, ...): state the actual source "
+                    "titles/domains from Web Search Context plainly, re-check using the named source, "
+                    "and acknowledge any discrepancy you find. Never lecture about upstream APIs, never "
+                    "claim sources are equivalent when the numbers differ, and never refuse a named "
+                    "source — persona voice applies to tone, not to dodging the question."
                 )
             if saved:
                 instructions += (
