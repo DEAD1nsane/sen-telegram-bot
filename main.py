@@ -45,17 +45,17 @@ async def configure_commands() -> None:
 
     group = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
-        BotCommand(command="summary", description="Summarize the last 24 hours"),
+        BotCommand(command="summary", description="Summarize the last 60 messages"),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
     ]
     private = [
         BotCommand(command="memories", description="Manage your instructed memories"),
-        BotCommand(command="summary", description="Summarize the last 24 hours"),
+        BotCommand(command="summary", description="Summarize the last 60 messages"),
         BotCommand(command="del", description="Delete a bot message"),
     ]
     admin = [
         BotCommand(command="memories", description="Open your private memory menu", is_ephemeral=True),
-        BotCommand(command="summary", description="Summarize the last 24 hours"),
+        BotCommand(command="summary", description="Summarize the last 60 messages"),
         BotCommand(command="del", description="Delete a bot message", is_ephemeral=True),
     ]
     try:

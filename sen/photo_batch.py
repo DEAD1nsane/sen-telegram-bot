@@ -42,7 +42,6 @@ from aiogram.types import InputRichMessage, Message, ReplyParameters
 
 from . import config as _cfg
 from .media import download_telegram_media, is_readable_document, prepare_document
-from .storage import record_summary_entries
 
 # ---------------------------------------------------------------------------
 # Tunables
@@ -572,7 +571,6 @@ async def _process_batch(
         await _cfg.redis_client.ltrim(key, -_cfg.HISTORY_MAX_ENTRIES, -1)
     except Exception as e:
         print(f"[batch] history record failed in chat {chat_id}: {type(e).__name__}: {e}")
-    await record_summary_entries(chat_id, [history_entry])
 
     # ---- Rich delivery: the status message becomes the whole summary ----
     if status_id is not None and status_rich:

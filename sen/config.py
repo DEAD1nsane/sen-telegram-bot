@@ -117,18 +117,9 @@ AUDIO_METADATA: dict[str, tuple[str | None, str | None]] = {
 # the bot, oldest first. Bounded so a busy group cannot grow it without limit.
 HISTORY_MAX_ENTRIES = 60
 
-# Timestamped mirror of the history entries, kept longer and deeper than the
-# 60-entry conversation thread so /summary can cover a real 24 hours. The
-# conversation history itself stays untimestamped and unchanged.
-SUMMARY_HISTORY_MAX_ENTRIES = 2000
-
 
 def chat_history_key(chat_id: int) -> str:
     return f"chat_history:{chat_id}"
-
-
-def summary_history_key(chat_id: int) -> str:
-    return f"summary_history:{chat_id}"
 
 
 def interaction_key(chat_id: int, user_id: int) -> str:

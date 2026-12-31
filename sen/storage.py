@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import json
-import time
 from types import SimpleNamespace
 from typing import Any
 
 from .config import (
     INTERACTION_TTL,
     MENU_TTL,
-    SUMMARY_HISTORY_MAX_ENTRIES,
     interaction_key,
     menu_identity_key,
     redis_client,
-    summary_history_key,
 )
 
 
@@ -140,61 +137,3 @@ async def fetch_last_document(chat_id: int, user_id: int) -> SimpleNamespace | N
         print(f"Last-document read failure: {e}")
         return None
     return _document_from_payload(raw)
-
-
-# ---------------------------------------------------------------------------
-# Summary log
-#
-# A timestamped mirror of every chat-history entry, used only by /summary.
-# The conversation history (chat_history:*) has no timestamps and trims at
-# 60 entries, so it cannot answer "the last 24 hours" on its own. Entries
-# here are JSON {"ts": epoch_seconds, "entry": "Name: text"}, capped by
-# count and pruned to ~48 hours; /summary filters to the last 24.
-# ---------------------------------------------------------------------------
-
-SUMMARY_LOG_RETENTION_SECONDS = 48 * 60 * 60
-
-
-def encode_summary_entry(entry: str, ts: float) -> str:
-    return json.dumps({"ts": ts, "entry": entry}, ensure_ascii=False)
-
-
-def parse_summary_entry(raw) -> tuple[float, str] | None:
-    """One summary-log record as (epoch, entry), or None if malformed."""
-    try:
-        data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-        ts = float(data["ts"])
-        entry = data["entry"]
-    except Exception:
-        return None
-    if not isinstance(entry, str) or not entry:
-        return None
-    return ts, entry
-
-
-async def record_summary_entries(chat_id: int, entries: list[str], ts: float | None = None) -> None:
-    """Mirror history entries into the timestamped summary log.
-
-    Like history recording, failures are logged and swallowed: a lost
-    summary entry is not worth a lost reply.
-    """
-    entries = [e for e in entries if e]
-    if not entries:
-        return
-    now = time.time() if ts is None else ts
-    try:
-        key = summary_history_key(chat_id)
-        await redis_client.rpush(key, *[encode_summary_entry(e, now) for e in entries])
-        await redis_client.ltrim(key, -SUMMARY_HISTORY_MAX_ENTRIES, -1)
-        # Prune by age from the head; entries are appended in time order.
-        cutoff = now - SUMMARY_LOG_RETENTION_SECONDS
-        for _ in range(SUMMARY_HISTORY_MAX_ENTRIES):
-            head = await redis_client.lindex(key, 0)
-            if head is None:
-                break
-            parsed = parse_summary_entry(head)
-            if parsed is not None and parsed[0] >= cutoff:
-                break
-            await redis_client.lpop(key)
-    except Exception as e:
-        print(f"[summary] log record failed in chat {chat_id}: {type(e).__name__}: {e}")

@@ -1,158 +1,84 @@
-"""Tests for the /summary command: last-24-hours recap in a closed toggle.
+"""Tests for the /summary command: recap of the last 60 messages.
 
-Covers the pure helpers behind it — summary-log encode/parse, the 24h
-filter, legacy-vs-log source choice, the coverage footer, prompt
-granularity, mention stripping, and the deterministic closed-toggle wrap.
+Covers the pure helpers behind it — last-60 selection, prompt
+granularity, speaker-name extraction, mention stripping, deterministic
+name bolding, and the closed-toggle wrap. There is no coverage footnote:
+the summary is exactly the last 60 history entries, or fewer if that is
+all there is.
 
 Run with: python -m unittest discover -s tests -t .
 """
 
 import os
 import unittest
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 os.environ.setdefault("BOT_TOKEN", "000000000:TESTTOKENPLACEHOLDER0000000000")
 os.environ.setdefault("GEMINI_API_KEY", "test-key")
 
-from sen import storage  # noqa: E402
+from sen.config import HISTORY_MAX_ENTRIES  # noqa: E402
 from sen.handlers import (  # noqa: E402
-    SUMMARY_MAX_HISTORY_CHARS,
     SUMMARY_TITLE,
+    _bold_summary_names,
     _build_summary_prompt,
-    _choose_summary_source,
-    _filter_summary_entries,
+    _last_summary_entries,
     _strip_summary_mentions,
-    _summary_coverage_footer,
+    _summary_speaker_names,
     _wrap_summary_toggle,
 )
-from sen.storage import encode_summary_entry, parse_summary_entry  # noqa: E402
-
-NOW = 1_800_000_000.0
-HOUR = 3600.0
 
 
-class SummaryLogEntryTest(unittest.TestCase):
-    def test_encode_parse_roundtrip(self):
-        raw = encode_summary_entry("Bonewraith: missing persons lol", NOW)
-        self.assertEqual(parse_summary_entry(raw), (NOW, "Bonewraith: missing persons lol"))
-        self.assertEqual(parse_summary_entry(raw.encode()), (NOW, "Bonewraith: missing persons lol"))
+class LastSixtyTest(unittest.TestCase):
+    def test_only_last_60_entries_are_summarized(self):
+        entries = [f"Speaker{i}: entry-{i:03d}" for i in range(1, 76)]
+        kept = _last_summary_entries(entries)
+        self.assertEqual(len(kept), HISTORY_MAX_ENTRIES)
+        self.assertEqual(kept[0], "Speaker16: entry-016")
+        self.assertEqual(kept[-1], "Speaker75: entry-075")
+        prompt = _build_summary_prompt(entries)
+        self.assertIn("entry-016", prompt)
+        self.assertIn("entry-075", prompt)
+        self.assertNotIn("entry-015", prompt)
+        self.assertNotIn("entry-001", prompt)
 
-    def test_parse_rejects_malformed(self):
-        for raw in ("", "not json", "{}", '{"ts": "soon", "entry": "x"}', '{"ts": 1, "entry": ""}', None):
-            with self.subTest(raw=raw):
-                self.assertIsNone(parse_summary_entry(raw))
-
-
-class FakeRedis:
-    def __init__(self):
-        self.lists: dict[str, list] = {}
-
-    async def rpush(self, key, *values):
-        self.lists.setdefault(key, []).extend(values)
-
-    async def ltrim(self, key, start, stop):
-        items = self.lists.get(key, [])
-        self.lists[key] = items[start:] if stop == -1 else items[start : stop + 1]
-
-    async def lindex(self, key, index):
-        items = self.lists.get(key, [])
-        return items[index] if items else None
-
-    async def lpop(self, key):
-        return self.lists[key].pop(0)
-
-
-class RecordSummaryEntriesTest(unittest.IsolatedAsyncioTestCase):
-    async def test_records_caps_and_prunes_by_age(self):
-        fake = FakeRedis()
-        original = storage.redis_client
-        storage.redis_client = fake
-        try:
-            old = NOW - 49 * HOUR
-            await storage.record_summary_entries(-1001, ["Old: stale"], ts=old)
-            await storage.record_summary_entries(-1001, ["New: fresh", "Bot (to New): reply"], ts=NOW)
-        finally:
-            storage.redis_client = original
-        items = fake.lists["summary_history:-1001"]
-        parsed = [parse_summary_entry(item) for item in items]
-        self.assertEqual(parsed, [(NOW, "New: fresh"), (NOW, "Bot (to New): reply")])
-
-
-class FilterAndChooseTest(unittest.TestCase):
-    def test_filter_keeps_only_last_24_hours(self):
-        parsed = [(NOW - 25 * HOUR, "old"), (NOW - HOUR, "recent"), (NOW, "now"), (NOW + HOUR, "future")]
-        self.assertEqual(_filter_summary_entries(parsed, NOW), [(NOW - HOUR, "recent"), (NOW, "now")])
-
-    def test_legacy_fallback_when_log_incomplete_and_legacy_has_more(self):
-        log = [(NOW - HOUR, "New: hi")]
-        legacy = ["A: one", "B: two", "C: three"]
-        entries, coverage_start, used_legacy = _choose_summary_source(log, legacy, NOW)
-        self.assertEqual(entries, legacy)
-        self.assertIsNone(coverage_start)
-        self.assertTrue(used_legacy)
-
-    def test_log_wins_once_it_covers_the_window(self):
-        log = [(NOW - 30 * HOUR, "Old: before window"), (NOW - HOUR, "New: hi")]
-        legacy = ["A: one", "B: two", "C: three"]
-        entries, coverage_start, used_legacy = _choose_summary_source(log, legacy, NOW)
-        self.assertEqual(entries, ["New: hi"])
-        self.assertEqual(coverage_start, NOW - 24 * HOUR)
-        self.assertFalse(used_legacy)
-
-    def test_log_wins_when_legacy_has_nothing_extra(self):
-        log = [(NOW - 2 * HOUR, "A: one"), (NOW - HOUR, "B: two")]
-        entries, coverage_start, used_legacy = _choose_summary_source(log, ["A: one"], NOW)
-        self.assertEqual(entries, ["A: one", "B: two"])
-        self.assertEqual(coverage_start, NOW - 2 * HOUR)
-        self.assertFalse(used_legacy)
-
-    def test_empty_everywhere(self):
-        self.assertEqual(_choose_summary_source([], [], NOW), ([], None, False))
-
-
-class CoverageFooterTest(unittest.TestCase):
-    def test_no_footer_when_full_day_covered(self):
-        self.assertIsNone(_summary_coverage_footer(NOW - 24 * HOUR, NOW, used_legacy=False))
-
-    def test_legacy_footer_says_start_unknown(self):
-        footer = _summary_coverage_footer(None, NOW, used_legacy=True)
-        self.assertIn("trimmed", footer)
-        self.assertIn("unknown", footer)
-
-    def test_partial_coverage_footer_names_start_in_chicago_time(self):
-        start = datetime(2026, 12, 31, 8, 0, tzinfo=ZoneInfo("America/Chicago"))
-        now = start.timestamp() + 2 * HOUR
-        footer = _summary_coverage_footer(start.timestamp(), now, used_legacy=False)
-        self.assertIn("Thursday, December 31 at 08:00 AM CST", footer)
-
-    def test_trimmed_note_appended(self):
-        footer = _summary_coverage_footer(NOW - 24 * HOUR, NOW, used_legacy=False, trimmed=True)
-        self.assertIn("trimmed to fit", footer)
+    def test_fewer_than_60_summarizes_what_there_is(self):
+        entries = ["A: one", "B: two"]
+        self.assertEqual(_last_summary_entries(entries), entries)
+        self.assertEqual(_last_summary_entries([]), [])
 
 
 class SummaryPromptTest(unittest.TestCase):
-    def test_granularity_wording(self):
-        prompt, trimmed = _build_summary_prompt(["A: hello", "B: weather debate"])
-        self.assertFalse(trimmed)
+    def test_granularity_and_name_wording(self):
+        prompt = _build_summary_prompt(["A: hello", "B: weather debate"])
+        self.assertIn("last 60 messages", prompt)
+        self.assertNotIn("24 hours", prompt)
         # Middle ground: not the vague 3 bullets, not name-by-name detail.
         self.assertIn("6-10 bullets", prompt)
         self.assertIn("Group related messages into one bullet", prompt)
         self.assertIn("Name people only when who did it actually matters", prompt)
         self.assertIn("Paraphrase instead of quoting exactly", prompt)
         self.assertIn("never @username", prompt)
+        self.assertIn("Bold every person name", prompt)
+        self.assertIn("[<b>Name</b>]", prompt)
         self.assertIn("Do not merge unrelated topics", prompt)
         self.assertNotIn("At least 10 bullets", prompt)
         self.assertNotIn("exact jokes", prompt)
 
-    def test_prompt_caps_history_dropping_oldest(self):
-        entries = [f"User{i}: " + "x" * 500 for i in range(100)]
-        prompt, trimmed = _build_summary_prompt(entries)
-        self.assertTrue(trimmed)
-        history = prompt.split("<<<HISTORY>>>\n")[1].split("\n<<<END HISTORY>>>")[0]
-        self.assertLessEqual(len(history), SUMMARY_MAX_HISTORY_CHARS)
-        self.assertIn("User99:", history)
-        self.assertNotIn("User0:", history)
+
+class SpeakerNamesTest(unittest.TestCase):
+    def test_extracts_speakers_and_bot_addressees_not_the_bot(self):
+        entries = [
+            "Bonewrai†h: missing persons lol",
+            "Bot (to Bonewrai†h): a reply",
+            "Echebase | Temporary: tags are buried",
+            "Bot: [summarized 2 photo(s)] label: a summary",
+            "Cannabis: birthday tomorrow",
+            "Cannabis: again",
+            "no colon here",
+        ]
+        self.assertEqual(
+            _summary_speaker_names(entries),
+            ["Bonewrai†h", "Echebase | Temporary", "Cannabis"],
+        )
 
 
 class MentionStripTest(unittest.TestCase):
@@ -174,15 +100,72 @@ class MentionStripTest(unittest.TestCase):
         self.assertEqual(_strip_summary_mentions(body), body)
 
 
+class BoldNamesTest(unittest.TestCase):
+    def test_known_names_are_bolded_including_stylized_ones(self):
+        body = "<ul><li>Bonewrai†h and Echebase | Temporary debated tags; Necro Lussion joked.</li></ul>"
+        out = _bold_summary_names(body, ["Bonewrai†h", "Echebase | Temporary", "Necro Lussion"])
+        self.assertIn("[<b>Bonewrai†h</b>]", out)
+        self.assertIn("[<b>Echebase | Temporary</b>]", out)
+        self.assertIn("[<b>Necro Lussion</b>]", out)
+
+    def test_longest_name_wins_without_nesting(self):
+        out = _bold_summary_names("Necro Lussion and Necro both spoke.", ["Necro", "Necro Lussion"])
+        self.assertEqual(out, "[<b>Necro Lussion</b>] and [<b>Necro</b>] both spoke.")
+
+    def test_no_double_wrap_and_tags_code_links_untouched(self):
+        body = (
+            "<ul><li><b>Cannabis</b> announced a birthday; Cannabis again.</li>"
+            "<li><code>Cannabis</code> in code, "
+            '<a href="https://example.com/Cannabis">a link</a>, '
+            '<span title="Cannabis">attributed</span>.</li></ul>'
+        )
+        out = _bold_summary_names(body, ["Cannabis"])
+        self.assertEqual(out.count("<b>Cannabis</b>"), 2)
+        self.assertNotIn("<b><b>", out)
+        self.assertIn("<code>Cannabis</code>", out)
+        self.assertIn('href="https://example.com/Cannabis"', out)
+        self.assertIn('title="Cannabis"', out)
+
+    def test_common_word_names_only_match_exact_case(self):
+        out = _bold_summary_names("Will said it will rain; cannabis jokes, Cannabis replied.", ["Will", "Cannabis"])
+        self.assertEqual(out, "[<b>Will</b>] said it will rain; cannabis jokes, [<b>Cannabis</b>] replied.")
+
+    def test_already_bracketed_names_are_not_double_bracketed(self):
+        body = "[Cannabis] spoke, [<b>Necro Lussion</b>] joked, and Cannabis again."
+        out = _bold_summary_names(body, ["Cannabis", "Necro Lussion"])
+        self.assertEqual(
+            out,
+            "[<b>Cannabis</b>] spoke, [<b>Necro Lussion</b>] joked, and [<b>Cannabis</b>] again.",
+        )
+        self.assertNotIn("[[", out)
+
+    def test_possessive_and_punctuation_still_bold(self):
+        out = _bold_summary_names("Bonewrai†h's point, (Cannabis).", ["Bonewrai†h", "Cannabis"])
+        self.assertEqual(out, "[<b>Bonewrai†h</b>]'s point, ([<b>Cannabis</b>]).")
+
+
 class WrapToggleTest(unittest.TestCase):
-    def test_wraps_in_exactly_one_closed_toggle(self):
-        out = _wrap_summary_toggle("<ul><li>Weather debate.</li></ul>", footer="Coverage note.")
+    def test_wraps_in_exactly_one_closed_toggle_with_bold_names_no_footnote(self):
+        out = _wrap_summary_toggle(
+            "<ul><li>Cannabis has a birthday; @MrCuntosaurus is missing.</li></ul>",
+            ["Cannabis"],
+        )
         self.assertTrue(out.startswith(f"<details><summary>{SUMMARY_TITLE}</summary>"))
+        self.assertIn("Last 60 Messages", SUMMARY_TITLE)
         self.assertTrue(out.endswith("</details>"))
         self.assertEqual(out.count("<details"), 1)
         self.assertEqual(out.count("</details>"), 1)
         self.assertNotIn("open", out.split(">", 1)[0])
-        self.assertIn("Coverage note.", out)
+        # Known speaker and stripped mention both end up plain bold names.
+        self.assertIn("[<b>Cannabis</b>] has a birthday", out)
+        self.assertIn("[<b>MrCuntosaurus</b>] is missing", out)
+        self.assertNotIn("[[<b>", out)
+        self.assertNotIn("@MrCuntosaurus", out)
+        self.assertNotIn("tg://", out)
+        # No coverage footnote anymore.
+        self.assertNotIn("trimmed", out)
+        self.assertNotIn("coverage", out.lower())
+        self.assertNotIn("24 hours", out)
 
     def test_model_title_and_nested_toggle_are_stripped(self):
         body = (
@@ -193,7 +176,7 @@ class WrapToggleTest(unittest.TestCase):
         self.assertEqual(out.count("<details"), 1)
         self.assertEqual(out.count(SUMMARY_TITLE), 1)
         self.assertNotIn("open", out)
-        self.assertIn("MrCuntosaurus is missing", out)
+        self.assertIn("[<b>MrCuntosaurus</b>] is missing", out)
         self.assertNotIn("@MrCuntosaurus", out)
 
 
@@ -201,11 +184,14 @@ class RegistrationTest(unittest.TestCase):
     def test_command_registered_and_in_menus(self):
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "sen", "handlers.py")) as f:
-            self.assertIn('Command("summary")', f.read())
+            handlers = f.read()
+        self.assertIn('Command("summary")', handlers)
+        self.assertNotIn("summary_history", handlers)
         with open(os.path.join(root, "main.py")) as f:
             main = f.read()
-        self.assertEqual(main.count('command="summary", description="Summarize the last 24 hours"'), 3)
-        self.assertNotIn('command="summary", description="Summarize the last 24 hours", is_ephemeral', main)
+        self.assertEqual(main.count('command="summary", description="Summarize the last 60 messages"'), 3)
+        self.assertNotIn('command="summary", description="Summarize the last 60 messages", is_ephemeral', main)
+        self.assertNotIn("24 hours", main)
 
 
 if __name__ == "__main__":
