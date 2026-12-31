@@ -58,7 +58,10 @@ class SummaryPromptTest(unittest.TestCase):
         self.assertIn("Paraphrase instead of quoting exactly", prompt)
         self.assertIn("never @username", prompt)
         self.assertIn("Bold every person name", prompt)
-        self.assertIn("[<b>Name</b>]", prompt)
+        self.assertIn("<b>Name</b>", prompt)
+        self.assertIn("EXACTLY", prompt)
+        self.assertIn("never normalize or transliterate stylized unicode names", prompt)
+        self.assertNotIn("[<b>Name</b>", prompt)
         self.assertIn("Do not merge unrelated topics", prompt)
         self.assertNotIn("At least 10 bullets", prompt)
         self.assertNotIn("exact jokes", prompt)
@@ -104,13 +107,13 @@ class BoldNamesTest(unittest.TestCase):
     def test_known_names_are_bolded_including_stylized_ones(self):
         body = "<ul><li>Bonewrai†h and Echebase | Temporary debated tags; Necro Lussion joked.</li></ul>"
         out = _bold_summary_names(body, ["Bonewrai†h", "Echebase | Temporary", "Necro Lussion"])
-        self.assertIn("[<b>Bonewrai†h</b>]", out)
-        self.assertIn("[<b>Echebase | Temporary</b>]", out)
-        self.assertIn("[<b>Necro Lussion</b>]", out)
+        self.assertIn("<b>Bonewrai†h</b>", out)
+        self.assertIn("<b>Echebase | Temporary</b>", out)
+        self.assertIn("<b>Necro Lussion</b>", out)
 
     def test_longest_name_wins_without_nesting(self):
         out = _bold_summary_names("Necro Lussion and Necro both spoke.", ["Necro", "Necro Lussion"])
-        self.assertEqual(out, "[<b>Necro Lussion</b>] and [<b>Necro</b>] both spoke.")
+        self.assertEqual(out, "<b>Necro Lussion</b> and <b>Necro</b> both spoke.")
 
     def test_no_double_wrap_and_tags_code_links_untouched(self):
         body = (
@@ -128,20 +131,43 @@ class BoldNamesTest(unittest.TestCase):
 
     def test_common_word_names_only_match_exact_case(self):
         out = _bold_summary_names("Will said it will rain; cannabis jokes, Cannabis replied.", ["Will", "Cannabis"])
-        self.assertEqual(out, "[<b>Will</b>] said it will rain; cannabis jokes, [<b>Cannabis</b>] replied.")
+        self.assertEqual(out, "<b>Will</b> said it will rain; cannabis jokes, <b>Cannabis</b> replied.")
 
-    def test_already_bracketed_names_are_not_double_bracketed(self):
+    def test_model_brackets_around_known_names_are_stripped(self):
         body = "[Cannabis] spoke, [<b>Necro Lussion</b>] joked, and Cannabis again."
         out = _bold_summary_names(body, ["Cannabis", "Necro Lussion"])
         self.assertEqual(
             out,
-            "[<b>Cannabis</b>] spoke, [<b>Necro Lussion</b>] joked, and [<b>Cannabis</b>] again.",
+            "<b>Cannabis</b> spoke, <b>Necro Lussion</b> joked, and <b>Cannabis</b> again.",
         )
-        self.assertNotIn("[[", out)
+        self.assertNotIn("[", out)
 
     def test_possessive_and_punctuation_still_bold(self):
         out = _bold_summary_names("Bonewrai†h's point, (Cannabis).", ["Bonewrai†h", "Cannabis"])
-        self.assertEqual(out, "[<b>Bonewrai†h</b>]'s point, ([<b>Cannabis</b>]).")
+        self.assertEqual(out, "<b>Bonewrai†h</b>'s point, (<b>Cannabis</b>).")
+
+
+class StylizedNameExactnessTest(unittest.TestCase):
+    EXACT = "𝗕𝘰𝙣𝚎𝘄𝘳𝙖𝚒⸸𝗵"
+
+    def test_normalized_variants_become_exact_stylized_name(self):
+        for variant in ("Bonewrai†h", "Bonewraith", "bonewraith", "BONEWRAI†H"):
+            with self.subTest(variant=variant):
+                out = _bold_summary_names(f"{variant} pinned the summary.", [self.EXACT])
+                self.assertEqual(out, f"<b>{self.EXACT}</b> pinned the summary.")
+                self.assertNotIn(variant, out.replace(self.EXACT, ""))
+
+    def test_exact_name_bolds_as_itself(self):
+        out = _bold_summary_names(f"{self.EXACT} pinned it; [Bonewraith] joked.", [self.EXACT])
+        self.assertEqual(out, f"<b>{self.EXACT}</b> pinned it; <b>{self.EXACT}</b> joked.")
+
+    def test_accented_name_variant_becomes_exact(self):
+        out = _bold_summary_names("Jose replied.", ["José"])
+        self.assertEqual(out, "<b>José</b> replied.")
+
+    def test_plain_ascii_names_get_no_fuzzy_variants(self):
+        out = _bold_summary_names("cannabis jokes and Cannabiss typos.", ["Cannabis"])
+        self.assertEqual(out, "cannabis jokes and Cannabiss typos.")
 
 
 class WrapToggleTest(unittest.TestCase):
@@ -157,9 +183,9 @@ class WrapToggleTest(unittest.TestCase):
         self.assertEqual(out.count("</details>"), 1)
         self.assertNotIn("open", out.split(">", 1)[0])
         # Known speaker and stripped mention both end up plain bold names.
-        self.assertIn("[<b>Cannabis</b>] has a birthday", out)
-        self.assertIn("[<b>MrCuntosaurus</b>] is missing", out)
-        self.assertNotIn("[[<b>", out)
+        self.assertIn("<b>Cannabis</b> has a birthday", out)
+        self.assertIn("<b>MrCuntosaurus</b> is missing", out)
+        self.assertNotIn("[<b>", out)
         self.assertNotIn("@MrCuntosaurus", out)
         self.assertNotIn("tg://", out)
         # No coverage footnote anymore.
@@ -176,7 +202,7 @@ class WrapToggleTest(unittest.TestCase):
         self.assertEqual(out.count("<details"), 1)
         self.assertEqual(out.count(SUMMARY_TITLE), 1)
         self.assertNotIn("open", out)
-        self.assertIn("[<b>MrCuntosaurus</b>] is missing", out)
+        self.assertIn("<b>MrCuntosaurus</b> is missing", out)
         self.assertNotIn("@MrCuntosaurus", out)
 
 

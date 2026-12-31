@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -1559,8 +1560,11 @@ def _build_summary_prompt(entries: list[str]) -> str:
         "bullet per message or exchange. Paraphrase instead of quoting exactly — "
         "keep exact wording only for a decision or a punchline that loses its "
         "meaning paraphrased. Name people only when who did it actually matters to "
-        "the topic, not every speaker. Bold every person name you use, like "
-        "[<b>Name</b>], so names stand out. Use plain display names, never @username "
+        "the topic, not every speaker. Copy person names EXACTLY "
+        "character-for-character as they appear in the history — never "
+        "normalize or transliterate stylized unicode names. Bold every "
+        "person name you use, like <b>Name</b>, so names stand out. Use "
+        "plain display names, never @username "
         "mentions. Skip trivial test, spam, and greeting messages unless they "
         "became a topic themselves. Do not merge unrelated topics, do not invent "
         "anything, and do not pad.\n"
@@ -1626,44 +1630,107 @@ _SUMMARY_PROTECTED_RE = re.compile(
 )
 
 
-def _bold_summary_names(text: str, names) -> str:
-    """Wrap known person names in [<b>...</b>] so they stand out.
+def _normalized_name_variants(name: str) -> list[str]:
+    """Plain-letter forms a model might normalize a stylized name into.
 
-    Deterministic, not left to the model: exact case-sensitive matches
-    only (so a name like Cannabis or Will does not bold the common word),
-    longest names first in a single pass (so "Necro Lussion" wins over
-    "Necro" and nothing gets double-wrapped), and never inside tags,
-    code, link hrefs, or already-bold text. Stylized names with symbols
-    or pipes are matched literally; the HTML-escaped form matches too.
+    Only for names whose exact form has non-ASCII characters: mathematical
+    / accented letters fold to plain ASCII (NFKD, combining marks dropped),
+    and each remaining symbol run becomes nothing, a dagger, or a t — so
+    a name ending "...ai⸸h" also matches "...aih", "...ai†h", and
+    "...aith". Plain ASCII names get no variants, so common-word names
+    are never fuzzy-matched.
+    """
+    if name.isascii():
+        return []
+    folded: list[str] = []
+    for char in unicodedata.normalize("NFKD", name):
+        if unicodedata.combining(char):
+            continue
+        folded.append(char if ord(char) < 128 else "\x00")
+    base = "".join(folded)
+    variants: list[str] = []
+    for replacement in ("", "†", "t"):
+        variant = re.sub(r"\s+", " ", base.replace("\x00", replacement)).strip()
+        if len(variant) >= 3 and variant != name and variant not in variants:
+            variants.append(variant)
+    return variants
+
+
+def _bold_summary_names(text: str, names) -> str:
+    """Wrap known person names in <b>...</b> so they stand out.
+
+    Deterministic, not left to the model. Exact names match
+    case-sensitively (so a name like Cannabis or Will does not bold the
+    common word); normalized variants of stylized names match
+    case-insensitively and are replaced with the EXACT speaker name, so
+    a model that transliterates a unicode display name gets corrected.
+    Longest matches first in a single pass (so "Necro Lussion" wins over
+    "Necro" and nothing gets double-wrapped), never inside tags, code,
+    link hrefs, or already-bold text. Brackets the model put around a
+    known name are stripped: bold+underlined plain name only.
     """
     if not text or not names:
         return text
-    variants: list[str] = []
-    seen: set[str] = set()
+    # match text -> exact name to render; first name wins a collision, so
+    # a speaker's exact stylized form beats a plain mention of its variant.
+    exact: dict[str, str] = {}
+    folded: dict[str, str] = {}
+    alternatives: list[tuple[str, bool]] = []  # (match text, case-insensitive)
+    seen: set[tuple[str, bool]] = set()
+
+    def add(match_text: str, render: str, case_insensitive: bool) -> None:
+        if (match_text, case_insensitive) in seen:
+            return
+        seen.add((match_text, case_insensitive))
+        alternatives.append((match_text, case_insensitive))
+        exact.setdefault(match_text, render)
+        if case_insensitive:
+            folded.setdefault(match_text.casefold(), render)
+
     for raw in names:
         name = (raw or "").strip()
         if len(name) < 3 or name.casefold() in {"bot", "user", "media"}:
             continue
-        for variant in (name, html.escape(name)):
-            if variant not in seen:
-                seen.add(variant)
-                variants.append(variant)
-    if not variants:
+        render = html.escape(name)
+        add(name, render, False)
+        if render != name:
+            add(render, render, False)
+        for variant in _normalized_name_variants(name):
+            add(variant, render, True)
+            if html.escape(variant) != variant:
+                add(html.escape(variant), render, True)
+    if not alternatives:
         return text
-    variants.sort(key=len, reverse=True)
-    alternation = "|".join(re.escape(variant).replace(r"\ ", r"\s+") for variant in variants)
-    # Already-bracketed names keep their one pair of brackets; bare names
-    # gain a pair. Brackets sit outside the bold tags: [<b>Name</b>].
+    alternatives.sort(key=lambda item: len(item[0]), reverse=True)
+    alternation = "|".join(
+        ("(?i:" if insensitive else "(?:") + re.escape(match_text).replace(r"\ ", r"\s+") + ")"
+        for match_text, insensitive in alternatives
+    )
+    # A bracketed known name loses its brackets; a bare name just bolds.
     pattern = re.compile(
         r"(?:(?<![\w@./:-])\[(" + alternation + r")\]|(?<![\w@./:-\[])(" + alternation + r")(?![\w@]))"
     )
+
+    def render_match(match: re.Match) -> str:
+        matched = match.group(1) or match.group(2)
+        render = exact.get(matched) or folded.get(matched.casefold()) or html.escape(matched)
+        return f"<b>{render}</b>"
+
+    # [<b>Name</b>] / [**Name**] from the model: drop the brackets when
+    # the bolded text is a known name or a variant of one.
+    def unbracket(match: re.Match) -> str:
+        inner = html.unescape(re.sub(r"<[^>]+>|\*\*|__", "", match.group(1))).strip()
+        render = exact.get(inner) or folded.get(inner.casefold())
+        return f"<b>{render}</b>" if render else match.group(0)
+
+    text = re.sub(r"\[((?:<b>|<strong>|\*\*|__).*?(?:</b>|</strong>|\*\*|__))\]", unbracket, text, flags=re.I | re.S)
     parts: list[str] = []
     pos = 0
     for match in _SUMMARY_PROTECTED_RE.finditer(text):
-        parts.append(pattern.sub(lambda m: f"[<b>{m.group(1) or m.group(2)}</b>]", text[pos : match.start()]))
+        parts.append(pattern.sub(render_match, text[pos : match.start()]))
         parts.append(match.group(0))
         pos = match.end()
-    parts.append(pattern.sub(lambda m: f"[<b>{m.group(1) or m.group(2)}</b>]", text[pos:]))
+    parts.append(pattern.sub(render_match, text[pos:]))
     return "".join(parts)
 
 
@@ -2017,8 +2084,10 @@ def register_handlers(router: Router, bot: Bot) -> None:
                     system_instruction=(
                         "You write neutral chat summaries. No persona, no slang, no "
                         "saved-memory directives. Plain display names only, never "
-                        "@username mentions, and put every person name in brackets "
-                        "and bold, like [<b>Name</b>], so names stand out. "
+                        "@username mentions. Copy person names EXACTLY "
+                        "character-for-character as they appear in the history, "
+                        "never normalize stylized unicode names, and bold every "
+                        "person name like <b>Name</b> so names stand out. "
                         "Output only the bullet "
                         "list requested."
                     ),
