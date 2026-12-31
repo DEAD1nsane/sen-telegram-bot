@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
+import json
 import re
+import secrets
 import unicodedata
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -15,10 +18,28 @@ from aiogram.filters import Command
 from aiogram.types import (
     CallbackQuery,
     EphemeralMessageParameters,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputRichBlockButtons,
+    InputRichBlockDetails,
+    InputRichBlockFooter,
+    InputRichBlockList,
+    InputRichBlockListItem,
+    InputRichBlockParagraph,
     InputRichMessage,
     LinkPreviewOptions,
     Message,
     ReplyParameters,
+    RichMessageButton,
+    RichTextBold,
+    RichTextCode,
+    RichTextItalic,
+    RichTextMarked,
+    RichTextSpoiler,
+    RichTextStrikethrough,
+    RichTextSubscript,
+    RichTextSuperscript,
+    RichTextUnderline,
 )
 
 from . import config as _cfg
@@ -1534,7 +1555,9 @@ async def generate_gemini_response(contents, config, max_attempts: int = 4):
 # are never loaded for a summary: it is a neutral recap, wrapped in a
 # closed toggle, with no @mentions or links so nobody named in it gets pinged,
 # and person names bolded so they stand out (the sanitizer renders bold
-# as bold+underlined).
+# as bold+underlined). In groups both the command and the reply are
+# ephemeral (only the requester sees them), with a Post to group button
+# that publishes the same summary as a normal pinnable message.
 # ---------------------------------------------------------------------------
 
 SUMMARY_TITLE = "Detailed Chat Summary (Last 60 Messages)"
@@ -1998,6 +2021,267 @@ def _wrap_summary_toggle(body_html: str, names=()) -> str:
     return f"<details><summary>{SUMMARY_TITLE}</summary>\n{body}\n</details>"
 
 
+SUMMARY_POST_TTL_SECONDS = 60 * 60
+_SUMMARY_POST_CALLBACK_RE = re.compile(r"summary_post:(\d+):([0-9a-f]{16})")
+
+
+def _summary_rich_text(fragment: str):
+    """Convert one bullet's inline HTML to RichText objects.
+
+    Bold becomes bold+underlined, matching sanitize_rich_html, so names
+    stand out the same in the ephemeral blocks form as in the public
+    HTML form. Unknown tags unwrap; their text is kept.
+    """
+    wrappers = {
+        "b": lambda text: RichTextBold(text=RichTextUnderline(text=text)),
+        "strong": lambda text: RichTextBold(text=RichTextUnderline(text=text)),
+        "u": lambda text: RichTextUnderline(text=text),
+        "ins": lambda text: RichTextUnderline(text=text),
+        "i": lambda text: RichTextItalic(text=text),
+        "em": lambda text: RichTextItalic(text=text),
+        "s": lambda text: RichTextStrikethrough(text=text),
+        "strike": lambda text: RichTextStrikethrough(text=text),
+        "del": lambda text: RichTextStrikethrough(text=text),
+        "code": lambda text: RichTextCode(text=text),
+        "mark": lambda text: RichTextMarked(text=text),
+        "sub": lambda text: RichTextSubscript(text=text),
+        "sup": lambda text: RichTextSuperscript(text=text),
+        "tg-spoiler": lambda text: RichTextSpoiler(text=text),
+    }
+    parts: list = []
+    stack: list[str] = []
+
+    def emit(raw: str) -> None:
+        text = html.unescape(raw)
+        if not text:
+            return
+        value = text
+        for tag in reversed(stack):
+            if tag in ("u", "ins") and any(t in ("b", "strong") for t in stack):
+                continue  # bold already adds the underline
+            wrapper = wrappers.get(tag)
+            if wrapper is not None:
+                value = wrapper(value)
+        parts.append(value)
+
+    for match in re.finditer(r"<(/?)([a-zA-Z][\w-]*)\b[^>]*>|[^<]+", fragment or ""):
+        if match.group(2) is None:
+            emit(match.group(0))
+            continue
+        closing, tag = match.group(1), match.group(2).lower()
+        if tag == "br":
+            if not closing:
+                emit("\n")
+        elif closing:
+            if tag in stack:
+                while stack and stack.pop() != tag:
+                    pass
+        elif tag in wrappers:
+            stack.append(tag)
+    if not parts:
+        return ""
+    return parts[0] if len(parts) == 1 else parts
+
+
+def _summary_rich_message(wrapped_html: str, callback_data: str | None = None, posted: bool = False):
+    """Blocks form of the summary: closed details toggle + optional button.
+
+    This is the repo's proven ephemeral combo (the memories menu sends
+    rich blocks with RichMessageButtons ephemerally and edits them in
+    place), so the ephemeral summary uses blocks while the public post
+    reuses the identical wrapped HTML toggle.
+    """
+    inner_match = re.search(r"</summary>(.*)</details>\s*$", wrapped_html or "", flags=re.I | re.S)
+    inner = inner_match.group(1) if inner_match else (wrapped_html or "")
+    bullets = re.findall(r"<li\b[^>]*>(.*?)</li>", inner, flags=re.I | re.S)
+    if not bullets:
+        bullets = [
+            re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", line)
+            for line in inner.splitlines()
+            if re.sub(r"<[^>]+>", "", line).strip()
+        ]
+    items = [
+        InputRichBlockListItem(blocks=[InputRichBlockParagraph(text=_summary_rich_text(bullet))])
+        for bullet in bullets
+        if re.sub(r"<[^>]+>", "", bullet).strip()
+    ]
+    if not items:
+        plain = html.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+        items = [InputRichBlockListItem(blocks=[InputRichBlockParagraph(text=plain)])]
+    blocks: list = [
+        InputRichBlockDetails(
+            summary=SUMMARY_TITLE,
+            blocks=[InputRichBlockList(items=items)],
+            is_open=False,
+        )
+    ]
+    if callback_data:
+        blocks.append(
+            InputRichBlockButtons(
+                buttons=[RichMessageButton(text="📢 Post to group", callback_data=callback_data, style="success")],
+                align="center",
+            )
+        )
+    if posted:
+        blocks.append(InputRichBlockFooter(text="Posted to group ✓"))
+    return InputRichMessage(blocks=blocks)
+
+
+def _summary_post_key(chat_id: int, user_id: int, token: str) -> str:
+    return f"summary_post:{chat_id}:{user_id}:{token}"
+
+
+def _summary_post_callback_data(user_id: int, token: str) -> str:
+    return f"summary_post:{user_id}:{token}"
+
+
+def _parse_summary_post_callback(data: str | None) -> tuple[int, str] | None:
+    match = _SUMMARY_POST_CALLBACK_RE.fullmatch(data or "")
+    if not match:
+        return None
+    return int(match.group(1)), match.group(2)
+
+
+async def _store_summary_post(chat_id: int, user_id: int, wrapped_html: str, thread_id: int | None) -> str:
+    """Stash a generated summary for the Post to group button (~1 hour)."""
+    token = secrets.token_hex(8)
+    payload = json.dumps({"html": wrapped_html, "thread_id": thread_id})
+    await redis_client.set(_summary_post_key(chat_id, user_id, token), payload, ex=SUMMARY_POST_TTL_SECONDS)
+    return token
+
+
+def _summary_post_payload(raw) -> dict | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get("html"):
+        return None
+    return data
+
+
+async def _claim_summary_post(chat_id: int, user_id: int, token: str) -> dict | None:
+    """Atomically take the stashed summary, so it can only post once."""
+    key = _summary_post_key(chat_id, user_id, token)
+    getdel = getattr(redis_client, "getdel", None)
+    if getdel is not None:
+        raw = await getdel(key)
+    else:
+        raw = await redis_client.get(key)
+        if raw is not None:
+            await redis_client.delete(key)
+    return _summary_post_payload(raw)
+
+
+async def _send_ephemeral_summary(
+    bot: Bot,
+    chat_id: int,
+    user_id: int,
+    wrapped_html: str,
+    token: str,
+    source_ephemeral_id: int | None = None,
+    thread_id: int | None = None,
+):
+    """Send the summary only to the requester, with a Post to group button."""
+    callback_data = _summary_post_callback_data(user_id, token)
+    kwargs: dict = {
+        "chat_id": chat_id,
+        "ephemeral_message_parameters": EphemeralMessageParameters(receiver_user_id=user_id),
+    }
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    if source_ephemeral_id is not None:
+        kwargs["reply_parameters"] = ReplyParameters(ephemeral_message_id=source_ephemeral_id)
+    try:
+        return await bot.send_rich_message(
+            rich_message=_summary_rich_message(wrapped_html, callback_data=callback_data),
+            **kwargs,
+        )
+    except Exception as e:
+        # Fall back to the HTML toggle plus a standard inline keyboard,
+        # still ephemeral; the same callback publishes the stored HTML.
+        print(f"[summary] ephemeral blocks send failed in chat {chat_id}: {type(e).__name__}: {e}")
+        return await bot.send_rich_message(
+            rich_message=InputRichMessage(html=sanitize_rich_html(wrapped_html)),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="📢 Post to group", callback_data=callback_data)]]
+            ),
+            **kwargs,
+        )
+
+
+async def _send_summary_notice(bot: Bot, message: Message, text: str) -> None:
+    """Short /summary notice: ephemeral in groups, plain reply elsewhere."""
+    if message.chat.type in {"group", "supergroup"} and message.from_user:
+        kwargs: dict = {
+            "chat_id": message.chat.id,
+            "text": text,
+            "ephemeral_message_parameters": EphemeralMessageParameters(receiver_user_id=message.from_user.id),
+        }
+        if getattr(message, "message_thread_id", None):
+            kwargs["message_thread_id"] = message.message_thread_id
+        try:
+            await bot.send_message(**kwargs)
+            return
+        except Exception as e:
+            print(f"[summary] ephemeral notice failed in chat {message.chat.id}: {type(e).__name__}: {e}")
+    reply_to = None if message.chat.type == "private" else message.message_id
+    await message.answer(text, reply_to_message_id=reply_to)
+
+
+async def _handle_summary_post_callback(callback: CallbackQuery, bot: Bot) -> None:
+    """Publish a stashed ephemeral summary to the group, requester only."""
+    parsed = _parse_summary_post_callback(callback.data)
+    message = callback.message
+    if parsed is None or message is None:
+        await callback.answer("That summary expired — run /summary again.", show_alert=True)
+        return
+    owner_id, token = parsed
+    chat_id = message.chat.id
+    if not callback.from_user or callback.from_user.id != owner_id:
+        await callback.answer("Only the person who ran /summary can post it.", show_alert=True)
+        return
+    payload = await _claim_summary_post(chat_id, owner_id, token)
+    if payload is None:
+        await callback.answer("That summary expired — run /summary again.", show_alert=True)
+        return
+    wrapped = payload["html"]
+    thread_id = payload.get("thread_id")
+    kwargs: dict = {"chat_id": chat_id}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    try:
+        # Identical closed-toggle HTML as the ephemeral original, sent as
+        # a normal public (pinnable) message with no reply anchor. Not
+        # recorded into history, so summaries don't summarize summaries.
+        await bot.send_rich_message(rich_message=InputRichMessage(html=sanitize_rich_html(wrapped)), **kwargs)
+    except Exception as e:
+        print(f"[summary] post to group failed in chat {chat_id}: {type(e).__name__}: {e}")
+        with contextlib.suppress(Exception):
+            await redis_client.set(
+                _summary_post_key(chat_id, owner_id, token),
+                json.dumps(payload),
+                ex=SUMMARY_POST_TTL_SECONDS,
+            )
+        await callback.answer("Couldn't post it just now — try again in a bit.", show_alert=True)
+        return
+    await callback.answer("Posted to group!")
+    ephemeral_id = getattr(message, "ephemeral_message_id", None)
+    if ephemeral_id is not None:
+        try:
+            await bot.edit_ephemeral_message_text(
+                chat_id=chat_id,
+                receiver_user_id=owner_id,
+                ephemeral_message_id=ephemeral_id,
+                rich_message=_summary_rich_message(wrapped, posted=True),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            )
+        except Exception as e:
+            print(f"[summary] ephemeral edit after post failed in chat {chat_id}: {type(e).__name__}: {e}")
+
+
 async def _record_history_entry(chat_id: int, entry: str | list[str]) -> None:
     """Append entries to the chat's shared conversation thread.
 
@@ -2233,41 +2517,42 @@ def register_handlers(router: Router, bot: Bot) -> None:
                 print(f"/del target deletion error: {type(e).__name__}")
         print("[/del] executed")
 
+    @router.callback_query(F.data.startswith("summary_post:"))
+    async def handle_summary_post(callback: CallbackQuery):
+        await _handle_summary_post_callback(callback, bot)
+
     @router.message(Command("summary"))
     async def handle_summary(message: Message):
         """Recap of the last 60 messages, in a closed toggle.
 
         No arguments, no persona/memories, no web search, no @mentions.
-        The reply is public (pinnable), not ephemeral. It is deliberately
-        not recorded into history, so summaries don't summarize summaries.
+        In groups the command and reply are ephemeral — only the
+        requester sees the summary, with a Post to group button to
+        publish it. Private chats get the plain public reply. It is
+        deliberately not recorded into history, so summaries don't
+        summarize summaries.
         """
         cid, mid = message.chat.id, message.message_id
+        uid = message.from_user.id if message.from_user else None
         is_private = message.chat.type == "private"
-        reply_to = None if is_private else mid
+        is_group = message.chat.type in {"group", "supergroup"}
+        ephemeral = is_group and uid is not None
         try:
             raw_history = await redis_client.lrange(chat_history_key(cid), -HISTORY_MAX_ENTRIES, -1)
         except Exception as e:
             print(f"[summary] history read failed in chat {cid}: {type(e).__name__}: {e}")
-            await message.answer(
-                "Couldn't read the chat history just now — try again in a bit.", reply_to_message_id=reply_to
-            )
+            await _send_summary_notice(bot, message, "Couldn't read the chat history just now — try again in a bit.")
             return
         entries = _last_summary_entries([x.decode() if isinstance(x, bytes) else str(x) for x in raw_history])
         if not entries:
-            await message.answer(
-                "Nothing to summarize yet — no chat history recorded.",
-                reply_to_message_id=reply_to,
-            )
+            await _send_summary_notice(bot, message, "Nothing to summarize yet — no chat history recorded.")
             return
         try:
-            claimed = await redis_client.set(f"summary_cooldown:{cid}", "1", ex=SUMMARY_COOLDOWN_SECONDS, nx=True)
+            claimed = await redis_client.set(f"summary_cooldown:{cid}:{uid}", "1", ex=SUMMARY_COOLDOWN_SECONDS, nx=True)
         except Exception:
             claimed = True
         if not claimed:
-            await message.answer(
-                "A summary was just generated — wait a bit and try again.",
-                reply_to_message_id=reply_to,
-            )
+            await _send_summary_notice(bot, message, "A summary was just generated — wait a bit and try again.")
             return
         prompt = _build_summary_prompt(entries)
         try:
@@ -2303,13 +2588,32 @@ def register_handlers(router: Router, bot: Bot) -> None:
             if not re.sub(r"<[^>]+>", "", body).strip():
                 raise ValueError("empty summary body")
             wrapped = _wrap_summary_toggle(body, _summary_speaker_names(entries))
-            await send_ai_response(bot, cid, mid, wrapped, is_private, getattr(message, "message_thread_id", None))
         except Exception as e:
             print(f"[summary] generation failed in chat {cid}: {type(e).__name__}: {str(e)[:120]}")
-            await message.answer(
-                "Couldn't generate the summary just now — try again in a bit.",
-                reply_to_message_id=reply_to,
-            )
+            await _send_summary_notice(bot, message, "Couldn't generate the summary just now — try again in a bit.")
+            return
+        thread_id = getattr(message, "message_thread_id", None)
+        if ephemeral:
+            token = None
+            try:
+                token = await _store_summary_post(cid, uid, wrapped, thread_id)
+                await _send_ephemeral_summary(
+                    bot,
+                    cid,
+                    uid,
+                    wrapped,
+                    token,
+                    source_ephemeral_id=getattr(message, "ephemeral_message_id", None),
+                    thread_id=thread_id,
+                )
+            except Exception as e:
+                print(f"[summary] ephemeral send failed in chat {cid}: {type(e).__name__}: {str(e)[:120]}")
+                if token:
+                    with contextlib.suppress(Exception):
+                        await redis_client.delete(_summary_post_key(cid, uid, token))
+                await _send_summary_notice(bot, message, "Couldn't send the summary just now — try again in a bit.")
+        else:
+            await send_ai_response(bot, cid, mid, wrapped, is_private, thread_id)
 
     @router.message(F.community_chat_added)
     async def handle_community_added(message: Message):
